@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.png" alt="BadApple Banner" width="100%" />
+</p>
+
 # BadApple v2.0.0
 
 [![Java 25](https://img.shields.io/badge/Java-25-orange.svg)](https://adoptium.net/)
@@ -52,6 +56,20 @@ flowchart LR
 - Built-in lightweight HTTP server bound to `127.0.0.1:8787` by default (place behind an HTTPS reverse proxy).
 - SHA-256 hashed Bearer tokens (`api-key.yml`), `/api` key management (`generate`, `rotate`, `revoke`, `url`), automated `api.provisioning-key` bootstrap, CORS allowlist, and full endpoints for server health/heartbeats, players, groups, tracks, economy, punishments, broadcasts, and runtime settings.
 - Full specification: **[docs/API.md](docs/API.md)**
+
+---
+
+## Screenshots
+
+| Lobby & Tablist (`BADAPPLE` + Coins) | `/admin` Server Portal |
+| :---: | :---: |
+| ![Lobby & Tablist](assets/screenshots/01-lobby-tablist.png) | ![Admin Portal](assets/screenshots/02-admin-portal.png) |
+| **`/chatmenu` Chat Manager & Styling** | **`/plugins` Live Modrinth Browser** |
+| ![Chat Manager](assets/screenshots/03-chat-manager.png) | ![Modrinth Browser](assets/screenshots/04-modrinth-plugins-gui.png) |
+| **`/groupmenu` Rank & Permission Manager** | **`/compass` Live Velocity Server Selector** |
+| ![Group Manager](assets/screenshots/05-group-manager.png) | ![Server Selector](assets/screenshots/06-server-selector.png) |
+| **`/cosmetics` Shop & Particle Effects** | **Interactive `/help` & Styled Chat Preview** |
+| ![Cosmetics](assets/screenshots/07-cosmetics-menu.png) | ![Help & Chat](assets/screenshots/08-chat-and-help.png) |
 
 ---
 

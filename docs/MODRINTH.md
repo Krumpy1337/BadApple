@@ -4,7 +4,27 @@ Use this checklist to publish **BadApple v2.0.0** on [Modrinth](https://modrinth
 
 ---
 
-## 1. Copy-Paste Modrinth Project Fields
+## 1. Icon & Gallery Images
+
+All Modrinth media assets are ready in `assets/`:
+
+- **Project Icon** (`384x384`, `247,649` bytes — under Modrinth's 256 KiB limit):
+  `C:\Users\cjcot\IdeaProjects\BadApple\assets\icon.png`
+- **Hero Banner** (featured in description):
+  `C:\Users\cjcot\IdeaProjects\BadApple\assets\banner.png`
+- **Gallery Screenshots** (`C:\Users\cjcot\IdeaProjects\BadApple\assets\screenshots\`):
+  1. `01-lobby-tablist.png` — **Lobby HUD & Custom Tablist** (*"Weight-sorted tablist showing rank prefix, group, coins, ping, and Lobby hotbar items."*)
+  2. `02-admin-portal.png` — **`/admin` Server Portal** (*"Manage maintenance, PvP, whitelist, difficulty, server mode, cross-server chat, and 1-click Modrinth bridges."*)
+  3. `03-chat-manager.png` — **`/chatmenu` Chat Manager & Styling** (*"Global chat lock, slowmode, anti-spam, blocked words filter, safe MiniMessage player colors, and presets."*)
+  4. `04-modrinth-plugins-gui.png` — **`/plugins` Live Modrinth Browser** (*"Search, browse, install, update, and configure plugins directly inside Minecraft."*)
+  5. `05-group-manager.png` — **`/groupmenu` Rank & Permission Manager** (*"Create ranks, edit prefixes/weights/inheritance, and toggle plugin permissions visually."*)
+  6. `06-server-selector.png` — **`/compass` Live Velocity Server Selector** (*"Dynamic server switcher enriched with live PostgreSQL heartbeats, player counts, and TPS."*)
+  7. `07-cosmetics-menu.png` — **`/cosmetics` Shop & Effects** (*"Unlock and equip particle trails and wings with server coins."*)
+  8. `08-chat-and-help.png` — **Interactive `/help` & Styled Chat** (*"Categorized, clickable Adventure command reference and cross-server chat formatting."*)
+
+---
+
+## 2. Copy-Paste Modrinth Project Fields
 
 - **Name:** `BadApple`
 - **Summary** *(128 chars max)*:
@@ -20,6 +40,8 @@ Use this checklist to publish **BadApple v2.0.0** on [Modrinth](https://modrinth
 ### Modrinth Description Body
 
 ```markdown
+![BadApple Banner](https://raw.githubusercontent.com/Krumpy1337/BadApple/master/assets/banner.png)
+
 # BadApple — All-in-One Paper & Velocity Network Suite
 
 **BadApple** replaces half a dozen separate plugins with one zero-dependency, GUI-first suite built natively for **Java 25** and **Paper 26.4.1** (Mojang-mapped for zero startup remap delay).
@@ -37,7 +59,7 @@ Use this checklist to publish **BadApple v2.0.0** on [Modrinth](https://modrinth
 
 ---
 
-## 2. Initial Modrinth Upload (3 Steps)
+## 3. Initial Modrinth Upload (3 Steps)
 
 1. **Create the Modrinth Project:**
    - Go to [modrinth.com/dashboard/projects](https://modrinth.com/dashboard/projects) → **Create a project**.
