@@ -5,9 +5,79 @@ groupsFolder: "groups"
 proxy:
   type: ""
 
-# Logical name for this backend. Used to suppress giving the server-selector on the SMP backend (set to 'smp').
+# Logical name and mode for this backend. Mode: lobby | smp | creative | minigame
 server:
   name: ""
+  mode: "smp"
+
+# Server maintenance mode (blocks non-staff joins when enabled)
+maintenance:
+  enabled: false
+
+# Chat, join/quit, and maintenance messages (supports MiniMessage <gradient:...> or legacy & codes)
+messages:
+  show-join-quit: true
+  join: "&8[&a+&8] &f{player}"
+  quit: "&8[&c-&8] &f{player}"
+  maintenance-kick: "<red>Server is currently in maintenance mode. Please try again later.</red>"
+
+# Chat management, moderation, styling, and cross-server relay (PostgreSQL)
+chat:
+  cross-server: false
+  muted: false
+  slowmode-seconds: 0
+  anti-spam: true
+  mentions: true
+  show-nicknames: true
+  allow-player-colors: false
+  server-tag-format: "&8[&b{server}&8] "
+  separator: " &a>> "
+  name-color: "&f"
+  message-color: "&f"
+  blocked-words: []
+
+# Cosmetics settings
+cosmetics:
+  enabled: true
+  density: 1.0
+
+# Dynamic Server Selector GUI entries (used when proxy.type=velocity)
+server-selector:
+  title: "&8Server Selector"
+  rows: 3
+  show-cosmetics-shortcut: true
+  cosmetics-slot: 13
+  servers:
+    smp:
+      server: "smp"
+      name: "&aSMP"
+      material: "GRASS_BLOCK"
+      slot: 11
+      lore:
+        - "&7Connect to the Survival SMP server"
+        - "&eClick to join."
+    lobby:
+      server: "lobby"
+      name: "&bLobby"
+      material: "BEACON"
+      slot: 15
+      lore:
+        - "&7Return to the main Lobby"
+        - "&eClick to join."
+
+# Cross-server / database storage backend: yaml | sqlite | postgres
+storage:
+  type: "sqlite"
+  sqlite:
+    file: "badapple.db"
+  postgres:
+    host: "127.0.0.1"
+    port: 5432
+    database: "badapple"
+    username: "badapple"
+    password: ""
+    ssl: false
+  sync-interval-seconds: 10
 
 # Authenticated server API. Keep bound to localhost and expose it only through a TLS reverse proxy.
 api:
@@ -16,9 +86,12 @@ api:
   port: 8787
   public-url: ""
   provisioning-key: ""
+  allowed-origins: []
 
 # Chunk pre-generation settings
 pregeneration:
   default-radius: 8
   max-radius: 2048
   chunks-per-tick: 2
+  max-in-flight: 6
+  min-tps: 17.5

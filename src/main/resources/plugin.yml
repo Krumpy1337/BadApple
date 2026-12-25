@@ -2,7 +2,8 @@ name: BadApple
 version: '${version}'
 
 main: com.krumpy1337.badapple.BadApple
-api-version: '26.3'
+api-version: '1.21'
+softdepend: [Vault, PlaceholderAPI, ViaVersion, ViaBackwards, ViaRewind, Geyser-Spigot]
 
 load: STARTUP
 authors: [Krumpy1337]
@@ -72,8 +73,8 @@ commands:
     permission: badapple.chunkpregeneration
     permission-message: §cYou do not have permission to manage chunk pre-generation.
   api:
-    description: Generate or revoke a server API key
-    usage: /api [generate|rotate|revoke|status]
+    description: Manage the server HTTP API key and public URL
+    usage: /api [status|generate|rotate|revoke|url <https-url>]
     permission: badapple.api
     permission-message: §cYou do not have permission to manage API keys.
   cosmetics:
@@ -100,3 +101,79 @@ commands:
     usage: /tpdeny
     permission: badapple.tp
     permission-message: "§cStaff only: you do not have permission to deny teleport requests."
+  admin:
+    description: Open the BadApple server admin portal GUI
+    aliases: [badappleadmin, baadmin]
+    usage: /admin
+    permission: badapple.admin
+    permission-message: "§cYou do not have permission to access the admin portal."
+  badapple:
+    description: BadApple administrative commands
+    aliases: [ba]
+    usage: /badapple <reload|version|admin>
+    permission: badapple.admin
+    permission-message: "§cYou do not have permission to manage BadApple."
+  dev:
+    description: Open the BadApple Developer Console GUI
+    aliases: [devmenu, badeveloper]
+    usage: /dev
+    permission: badapple.dev
+    permission-message: "§cDeveloper rank required."
+  profile:
+    description: Open the staff player profile GUI
+    aliases: [playerprofile, inspect]
+    usage: /profile <player>
+    permission: badapple.punish
+    permission-message: "§cStaff only: you do not have permission to inspect players."
+  pluginmenu:
+    description: Open the interactive plugins manager GUI
+    aliases: [plmenu]
+    usage: /pluginmenu
+    permission: badapple.admin
+    permission-message: "§cYou do not have permission to manage plugins."
+  ping:
+    description: Show online players and their current ping
+    usage: /ping [player]
+  staffchat:
+    description: Toggle or send a cross-server staff chat message
+    aliases: [sc]
+    usage: /sc [message]
+    permission: badapple.punish
+    permission-message: "§cStaff only."
+  msg:
+    description: Send a private message to a player across the network
+    aliases: [tell, w, whisper]
+    usage: /msg <player> <message>
+  reply:
+    description: Reply to the last player who messaged you
+    aliases: [r]
+    usage: /r <message>
+  unban:
+    description: Unban a player across the network
+    usage: /unban <player>
+    permission: badapple.punish
+    permission-message: "§cStaff only."
+  bal:
+    description: Check your or another player's coin balance
+    aliases: [balance, coins]
+    usage: /bal [player]
+  pay:
+    description: Send coins to another player
+    usage: /pay <player> <amount>
+  baltop:
+    description: View top coin balances
+    usage: /baltop
+  spawn:
+    description: Teleport to server spawn
+    usage: /spawn
+  setspawn:
+    description: Set the server spawn location
+    usage: /setspawn
+    permission: badapple.admin
+    permission-message: "§cAdmin only."
+  chatmenu:
+    description: Open the Chat Management & Styling GUI
+    aliases: [chat, chatconfig, cm]
+    usage: /chatmenu [clear|mute|slow <seconds>|preview]
+    permission: badapple.chat
+    permission-message: "§cYou do not have permission to manage chat."

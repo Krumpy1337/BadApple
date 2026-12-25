@@ -1,72 +1,22 @@
 # BadApple Wiki
 
-Welcome to the BadApple documentation. This wiki covers the plugin setup, configuration, permissions, command reference, and the staff and player tools that ship with the project.
+Welcome to the **BadApple v2.0.0** documentation. BadApple is an all-in-one Paper, Purpur, and Velocity network management suite built for **Java 25** and **Paper 26.4.1** with zero hard dependencies.
 
-- Repository: [github.com/Krumpy1337/BadApple](https://github.com/Krumpy1337/BadApple)
-- Maintainer: [Krumpy1337](https://github.com/Krumpy1337)
+- **Repository:** [github.com/Krumpy1337/BadApple](https://github.com/Krumpy1337/BadApple)
+- **Maintainer:** [Krumpy1337](https://github.com/Krumpy1337)
 
-## Overview
+## Wiki Pages
 
-BadApple is a configurable Spigot/Paper plugin built for:
+- **[Features](Features)** — Full tour of GUIs, ranks, chat management, Lobby mode, economy, and bridges
+- **[Command Reference](Command-Reference)** — Every command, alias, and permission node
+- **[Configuration](Configuration)** — `config.yml`, YAML/SQLite/PostgreSQL storage, and Velocity setup
+- **[HTTP API v1](HTTP-API)** — Authenticated REST API for external control panels
 
-- YAML-backed group permissions
-- Rank and track management
-- Staff tools and moderation helpers
-- Cosmetic unlocks and visual effects
-- Player teleport, vanish, and utility commands
-- Menu-based administration for faster day-to-day control
+## Quick Start
 
-## Getting started
-
-1. Put the plugin jar in your server's `plugins/` folder.
-2. Start the server once so the plugin creates its default configuration files.
-3. Edit the generated YAML files in `plugins/BadApple/`.
-4. Use `/groupmenu` or `/group` to manage ranks and players.
-5. Review the command reference and feature pages below.
-
-## Wiki pages
-
-- [Configuration](Configuration.md)
-- [Command Reference](Command-Reference.md)
-- [Features](Features.md)
-
-## Main features
-
-### Permissions and groups
-
-- Groups are stored in YAML files under `plugins/BadApple/groups/`
-- Group prefixes can be assigned through config or GUI actions
-- Permissions are inherited through the configured group hierarchy
-- Group weights determine rank ordering and tab sorting
-
-### Tracks and progression
-
-- Tracks are stored under `plugins/BadApple/tracks/`
-- Default staff and user tracks are generated automatically
-- Groups can be assigned to routes and promoted/demoted through track logic
-
-### Player data
-
-- Per-player metadata is stored in `plugins/BadApple/players/`
-- Group assignment, suffixes, and cosmetic state are tracked per user
-- Player-specific UI data can be managed through the admin menus
-
-### Cosmetics
-
-- The plugin supports particles, trails, and wings
-- Only one active cosmetic is usually enabled at a time
-- Staff ranks can inherit higher-tier cosmetic access
-
-### Utility commands
-
-- `/vanish` toggles spectator-mode vanish
-- `/tp` opens a teleport menu for staff
-- `/tpa` sends a teleport request to a staff member
-- `/tpaccept` and `/tpdeny` manage request flow
-- `/nickname`, `/fly`, `/gamemode`, and `/broadcast` round out the staff toolset
-
-### Management tools
-
-- `/groupmenu` provides a GUI for rank management
-- `/api` creates or revokes the secure website API key
-- `/badapplehelp` shows the built-in help menu and links to the wiki
+1. Drop `BadApple-2.0.0.jar` into `plugins/` on a **Paper 26.4.1** (Java 25) server.
+2. Start the server once to generate `plugins/BadApple/config.yml`, default ranks in `groups/`, and progression ladders in `tracks/`.
+3. Run `/admin` in game to toggle server settings, switch Server Mode (`Lobby`, `SMP`, `Creative`, `Minigame`), or install ViaVersion/ViaBackwards/Geyser from Modrinth.
+4. Run `/chatmenu` to configure chat lock, slowmode, blocked words, and MiniMessage chat styling.
+5. Run `/groupmenu` to edit rank prefixes, weights, inheritance, and permissions visually.
+6. For multi-server Velocity networks, set `storage.type: "postgres"` and `proxy.type: "velocity"` in `config.yml`.

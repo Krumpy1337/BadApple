@@ -1,179 +1,123 @@
-# BadApple
+# BadApple v2.0.0
 
-BadApple is a configurable Spigot/Paper plugin for Minecraft server staff management, permissions, rank groups, cosmetics, and utility tools. It is designed around YAML-driven configuration so admins can change behavior without recompiling the plugin.
+[![Java 25](https://img.shields.io/badge/Java-25-orange.svg)](https://adoptium.net/)
+[![Paper 26.4.1](https://img.shields.io/badge/Paper-26.4.1-blue.svg)](https://papermc.io/)
+[![Velocity Network](https://img.shields.io/badge/Proxy-Velocity-00bcd4.svg)](https://papermc.io/software/velocity)
+[![HTTP API v1](https://img.shields.io/badge/HTTP%20API-v1-4caf50.svg)](docs/API.md)
 
-## Features
+**BadApple** is an all-in-one, GUI-first **Paper / Purpur / Velocity** network management suite. It replaces half a dozen separate plugins with a single zero-dependency jar covering **ranks & permissions**, **cross-server PostgreSQL sync**, **interactive `/chatmenu` moderation & MiniMessage styling**, **in-game Modrinth plugin installer**, **cosmetics & coin economy**, **async chunk pre-generation**, **staff moderation & player profiles**, **Lobby mode**, and an **authenticated HTTP API v1** for external web dashboards.
 
-- Config-driven rank groups and permission nodes
-- Group inheritance with recursive permission resolution
-- Weight-based tab sorting and staff hierarchy support
-- Track system for rank progression
-- Per-player group assignment and custom suffixes
-- Modern in-game GUI management for groups and players
-- Cosmetics system with trails, particles, and wings
-- Vanish support with spectator mode visibility handling
-- Staff-only teleport system and player teleport requests
-- Authenticated API for external server management
-- Chat, nickname, fly, and gamemode utilities
-- Chunk pre-generation GUI with persistent progress, pause/resume/cancel controls, radius settings, and memory-retention options
-- Geyser/Floodgate Bedrock client detection and compatibility
-- Velocity server-network integration with an in-game server selector
+---
 
-## Commands
+## Architecture
 
-| Command | Permission | Description |
-| --- | --- | --- |
-| /group | badapple.group | Create, edit, and delete groups |
-| /groupmenu | badapple.group | Open the group management menu |
-| /api | badapple.api | Generate, rotate, revoke, or inspect a website API key |
-| /punishmenu | badapple.punish | Open punishment actions |
-| /vanish | badapple.vanish | Toggle staff vanish mode |
-| /broadcast | badapple.broadcast | Send a server-wide announcement |
-| /fly | badapple.fly | Toggle flight |
-| /gamemode | badapple.gamemode | Change a player gamemode |
-| /nickname | badapple.nickname | Set or clear a nickname |
-| /cosmetics | badapple.cosmetics | Open the cosmetics menu |
-| /tp | badapple.tp | Open the staff teleport menu |
-| /tpa | none | Request a teleport to staff |
-| /tpaccept | badapple.tp | Accept a teleport request |
-| /tpdeny | badapple.tp | Deny a teleport request |
-| /compass | badapple.tp | Open the Velocity server selector in the lobby |
-| /chunkmenu | badapple.chunkpregeneration | Open the chunk pre-generation GUI |
-| /chunkpregeneration | badapple.chunkpregeneration | Show or control chunk pre-generation status |
-| /badapplehelp | none | Show command help and docs link |
-
-## Default folder layout
-
-After the plugin starts, BadApple creates these folders under the server plugins directory:
-
-- `plugins/BadApple/`
-  - `config.yml`
-  - `groups/`
-  - `tracks/`
-  - `players/`
-  - `config/`
-
-## Config and defaults
-
-BadApple keeps rank data user-editable in YAML. The default groups and tracks are created automatically on startup so server owners can modify them directly without editing Java code.
-
-Example config concepts:
-
-- `/plugins/BadApple/groups/` holds each rank as a YAML file
-- `/plugins/BadApple/tracks/` holds progression track definitions
-- `/plugins/BadApple/config/` stores plugin config overrides and server defaults
-- `/plugins/BadApple/players/` stores per-player metadata for groups, suffixes, and cosmetics
-
-## Geyser and Bedrock support
-
-BadApple supports Bedrock-compatible servers that use Geyser or Floodgate. It detects `Geyser-Spigot`, `Geyser`, or `Floodgate` on startup and allows their Bedrock login handling to proceed normally rather than rejecting the connection.
-
-Recommended setup:
-
-- Install Geyser-Floodgate or Geyser-Spigot on the backend Paper server.
-- Keep Bedrock and Java Edition clients on compatible Minecraft protocol versions.
-- Configure Geyser/Floodgate according to their official documentation.
-- Restart the server after installing or changing the Bedrock bridge.
-
-BadApple does not implement the Bedrock protocol itself. A Geyser/Floodgate plugin or another Bedrock gateway must be installed for Bedrock clients to connect.
-
-## Velocity proxy integration
-
-Velocity support enables the lobby server selector and `/compass` command. Configure the proxy type and optional backend name in `plugins/BadApple/config.yml`:
-
-```yaml
-proxy:
-  type: "velocity"
-
-server:
-  name: "lobby"
+```mermaid
+flowchart LR
+    Players["Java & Bedrock Players (Geyser/ViaVersion)"] --> Velocity["Velocity Proxy (Lobby / SMP Routing)"]
+    Velocity --> Lobby["Lobby Backend (Paper 26.4.1 + BadApple v2.0.0)"]
+    Velocity --> SMP["SMP / Creative / Minigame Backends (Paper 26.4.1 + BadApple v2.0.0)"]
+    Lobby <-->|"HikariCP Sync: Ranks, Economy, Bans, Chat, Heartbeats"| Postgres[("PostgreSQL Database")]
+    SMP <-->|"HikariCP Sync: Ranks, Economy, Bans, Chat, Heartbeats"| Postgres
+    Panel["Web Control Panel (TLS Reverse Proxy)"] -->|"Bearer Auth HTTP API v1 (:8787)"| Lobby
+    Panel -->|"Bearer Auth HTTP API v1 (:8787)"| SMP
 ```
 
-Set `server.name` to `smp` on the Survival backend to prevent the server selector compass from being given there. On lobby servers, players receive the compass in the hotbar and can use it to open the server-selection GUI.
+---
 
-Integration behavior:
+## Key Features
 
-- `/compass` is registered only when Velocity integration is enabled.
-- The plugin uses the `BungeeCord` plugin-message channel to send server-switch requests.
-- Configure server names in your Velocity configuration and make sure they match the names used by the server selector.
-- Install BadApple on each backend that uses BadApple features; the proxy and backend configurations do not share plugin files.
+### Ranks, Permissions, & Tracks
+- **YAML, SQLite, or PostgreSQL (HikariCP):** Seamless per-server or multi-server cross-sync (`storage.type: yaml | sqlite | postgres`).
+- **Recursive Inheritance & Weights:** Weight-sorted tab list, rank prefixes/suffixes, and progression tracks (`/group`, `/groupmenu`).
+- **Zero Hard Dependencies:** Works completely standalone — **Vault** and **PlaceholderAPI** are optional soft-hooks registered automatically only if present.
 
-## Chunk pre-generation
+### Visual Admin & Management Portals
+- **`/admin` — Server Admin Portal:** Toggle Maintenance Mode, World PvP, Whitelist, Difficulty, Day/Night/Weather, Global Cosmetics, Join/Quit Announcements, Server Mode (`Lobby` / `SMP` / `Creative` / `Minigame`), Cross-Server Chat, Cross-Version Bridges, and Config Reload.
+- **`/chatmenu` (`/chat`, `/cm`) — Chat Management & Styling:**
+  - Global chat lock/mute, chat clear, configurable slowmode (`0–300s`), anti-spam flood/duplicate guard, `@mentions` ping chime, and an interactive **Blocked Words Filter** GUI.
+  - Live styling for server tags (`{server}`), separators, name colors, message colors, join/quit templates (`{player}`), safe player colors/gradients (`badapple.chat.color`), and 4 one-click style presets + live preview.
+- **`/plugins` (`/pl`) — In-Game Modrinth Plugin Manager & Config Editor:** Search and browse Modrinth plugins directly from an inventory GUI, install or update jars, inspect plugin metadata, toggle booleans or edit `config.yml` values in chat, and safely remove jars.
+- **`/admin` → Cross-Version & Bridges:** 1-click Modrinth installer/updater for **ViaVersion**, **ViaBackwards**, **ViaRewind**, and **Geyser-Spigot**.
+- **`/dev` — Developer Console:** Inspect HikariCP/SQLite/PostgreSQL status & table row counts, JVM heap & GC metrics, loaded worlds, and HTTP API key/bind diagnostics.
 
-BadApple includes a lightweight chunk pre-generation task manager for preparing world storage and warming chunk caches.
+### Network, Lobby Mode, & Player Experience
+- **Velocity Integration & Live `/compass`:** Dynamic `server-selector` from `config.yml` enriched with live `badapple_servers` PostgreSQL heartbeats showing **Online/Offline**, player count, and **TPS**.
+- **Lobby Mode:** Automatically sets Adventure mode, persistent double-jump + optional Speed II, player visibility toggles (`/prefs`), and hotbar items (**Cosmetics** slot 0, **Server Selector** slot 4, **Preferences** slot 8).
+- **Cross-Server Chat, Staff Chat (`/sc`), Private Messages (`/msg`, `/r`), & Global Broadcasts (`/broadcast`):** Relayed asynchronously via PostgreSQL when enabled.
+- **Economy & Cosmetics Shop:** `/bal`, `/pay`, `/baltop`, plus `/cosmetics` with particle trails, wings, and coin unlocks.
+- **Moderation & Staff Tools:** Network-wide bans enforced at `AsyncPlayerPreLoginEvent`, `/punishmenu`, `/unban`, `/profile <player>` (or staff click on player names in chat), `/vanish`, `/fly` (persisted across joins), `/gamemode`, `/nickname`, `/tp`, `/tpa`, `/tpaccept`, `/tpdeny`, `/spawn`, `/setspawn`, `/ping`, and `/help` (categorized, clickable Adventure pages).
+- **Async Chunk Pre-Generation (`/chunkmenu`):** Persistent spiral chunk pre-generator with TPS throttling (`min-tps`), pause/resume/cancel, and memory-retention toggle.
 
-- Open `/chunkmenu` for radius, start, pause, resume, cancel, and memory-retention controls.
-- Start generation from the player's current chunk location.
-- Use `/chunkpregeneration status|pause|resume|cancel` for direct command control.
-- Tasks persist in `plugins/BadApple/pregeneration.yml` and resume when enabled after restart.
-- Choose whether generated chunks remain loaded in server memory or are unloaded so normal Paper storage caching applies.
+### Authenticated HTTP API v1
+- Built-in lightweight HTTP server bound to `127.0.0.1:8787` by default (place behind an HTTPS reverse proxy).
+- SHA-256 hashed Bearer tokens (`api-key.yml`), `/api` key management (`generate`, `rotate`, `revoke`, `url`), automated `api.provisioning-key` bootstrap, CORS allowlist, and full endpoints for server health/heartbeats, players, groups, tracks, economy, punishments, broadcasts, and runtime settings.
+- Full specification: **[docs/API.md](docs/API.md)**
 
-Configure limits and throughput in `plugins/BadApple/config.yml`:
+---
 
-```yaml
-pregeneration:
-  default-radius: 8
-  max-radius: 2048
-  chunks-per-tick: 2
-```
+## Commands & Permissions
 
-Keep throughput modest on production servers. Larger radius values can take substantial time and disk space, especially before the world has existing data.
+| Command | Aliases | Permission | Description |
+| --- | --- | --- | --- |
+| `/help [category\|page]` | `/badapplehelp` | *None* | Categorized, clickable command reference |
+| `/ping [player]` | — | *None* | View your or all online players' ping |
+| `/bal [player]` | `/balance`, `/coins` | *None* | Check coin balance |
+| `/pay <player> <amount>` | — | *None* | Send coins to another player |
+| `/baltop` | — | *None* | View top coin balances |
+| `/spawn` | — | *None* | Teleport to server spawn |
+| `/msg <player> <msg>` | `/tell`, `/w`, `/whisper` | *None* | Send a cross-server private message |
+| `/r <msg>` | `/reply` | *None* | Reply to the last private message |
+| `/tpa <player>` | — | *None* | Request to teleport to a staff member |
+| `/cosmetics` | — | `badapple.cosmetics` | Open Cosmetics GUI & coin shop |
+| `/compass` | — | `badapple.tp` | Open live Velocity Server Selector |
+| `/sc [message]` | `/staffchat` | `badapple.punish` | Toggle or send cross-server staff chat |
+| `/profile <player>` | `/playerprofile`, `/inspect` | `badapple.punish` | Open staff player inspection GUI |
+| `/punishmenu` | — | `badapple.punish` | Open moderation & punishment GUI |
+| `/unban <player>` | — | `badapple.punish` | Unban a player across the network |
+| `/tp [player]` | — | `badapple.tp` | Staff teleport GUI or direct teleport |
+| `/tpaccept` / `/tpdeny` | — | `badapple.tp` | Accept or deny `/tpa` requests |
+| `/vanish` | — | `badapple.vanish` | Toggle spectator-aware vanish |
+| `/fly [player] [on\|off]` | — | `badapple.fly` (`badapple.fly.other`) | Toggle persistent flight |
+| `/gamemode <mode> [player]` | — | `badapple.gamemode` (`badapple.gamemode.other`) | Change gamemode |
+| `/nickname <nick\|clear> [player]` | `/nick` | `badapple.nickname` (`badapple.nickname.other`) | Set or clear display nickname |
+| `/broadcast <message>` | — | `badapple.broadcast` | Send server-wide announcement |
+| `/admin` | `/badappleadmin`, `/baadmin` | `badapple.admin` | Open Server Admin Portal GUI |
+| `/chatmenu [clear\|mute\|slow\|preview]` | `/chat`, `/chatconfig`, `/cm` | `badapple.chat` | Open Chat Management & Styling GUI |
+| `/group <subcommand>` | — | `badapple.group` | CLI group & permission management |
+| `/groupmenu` | — | `badapple.group` | Visual Group Manager GUI |
+| `/plugins` | `/pluginmenu`, `/pl`, `/plmenu` | `badapple.admin` | Modrinth Plugins Manager & YAML Config GUI |
+| `/setspawn` | — | `badapple.admin` | Set the server/lobby spawn location |
+| `/chunkmenu` | — | `badapple.chunkpregeneration` | Open async Chunk Pre-Generation GUI |
+| `/chunkpregeneration` | `/chunkpregen`, `/pregen` | `badapple.chunkpregeneration` | CLI chunk pregen status/pause/resume/cancel |
+| `/api [status\|generate\|rotate\|revoke\|url]` | — | `badapple.api` | Manage HTTP API v1 bearer key & public URL |
+| `/badapple <reload\|version\|admin>` | `/ba` | `badapple.admin` | Reload config, groups, and tracks |
+| `/dev` | `/devmenu`, `/badeveloper` | `badapple.dev` | Open Developer Console (SQL, JVM, API) |
 
-## Website management API
+Additional permission nodes:
+- `badapple.chat.color`: Allows safe `&` colors, hex codes, `<gradient:...>`, and `<rainbow>` tags in chat (click/hover tags are stripped).
+- `badapple.bypass`: Bypasses chat mute, slowmode, anti-spam, word filter, and maintenance kick.
+- `badapple.*`: Wildcard granting all BadApple permissions.
 
-The old embedded developer dashboard has been removed. BadApple now exposes an authenticated, plugin-scoped API for the Discord-authenticated website backend.
+---
 
-1. Keep the listener bound to `127.0.0.1` and put it behind an HTTPS reverse proxy. Do not expose the plugin's plain HTTP listener directly to the internet. The default port is `8787`; if another process already uses it, set `api.port` in `plugins/BadApple/config.yml` to an available port. BadApple will continue loading if the listener cannot bind, but the API will be unavailable until the conflict is resolved.
-2. Set `api.public-url` in `plugins/BadApple/config.yml` to the HTTPS base URL configured in your reverse proxy (for example, `https://mc-api.example.com`, without a trailing slash).
-3. In game, run `/api` (or `/api generate`) as an operator. It displays copyable API key and URL fields; the key is shown once. `/api rotate`, `/api revoke`, and `/api status` manage the key and show the URL.
-4. In your monitoring website, provide the HTTPS API URL and key. For a server health check, the endpoint is `<api.public-url>/v1/server`. The website backend encrypts credentials at rest; the key is never saved in browser storage.
+## Requirements & Quick Start
 
-The website backend requires `SERVER_CREDENTIALS_KEY`, a unique 32-byte key encoded as 64 hex characters. Generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` and keep it private in the backend environment.
+- **Server:** Paper or Purpur **26.4.1** (Mojang-mapped natively — zero `PluginRemapper` delay on startup).
+- **Java:** **Java 25** (recommended JVM flags: `-XX:+UseCompactObjectHeaders` with Paper G1GC flags).
+- **Optional:** Velocity proxy, PostgreSQL (for multi-server sync), Vault, PlaceholderAPI, ViaVersion/ViaBackwards, Geyser-Spigot.
 
-Available plugin API operations include server status, online players, groups, tracks, group creation/deletion/prefix changes, player rank assignment, and track promotion/demotion. Arbitrary console commands are not exposed. API calls require a valid bearer key and are logged by the plugin.
+1. Download `BadApple-2.0.0.jar` from [GitHub Releases](https://github.com/Krumpy1337/BadApple/releases) and place it in `plugins/`.
+2. Start your server to generate `plugins/BadApple/config.yml`, `groups/`, and `tracks/`.
+3. Configure `storage.type` (`sqlite` for single server, `postgres` for multi-server Velocity networks) and `proxy.type: "velocity"` if behind Velocity.
+4. Run `/admin` or `/chatmenu` in game to customize server mode, chat styling, cross-version bridges, and ranks.
 
-For automated provisioning, a hosting provisioner can generate a key before the Minecraft server starts, place it in `api.provisioning-key` in the plugin config, and save that same key to the website backend over HTTPS. On first startup BadApple stores only its hash and clears the config value. The current website server code supports secure linking, but automatic injection must be wired into the actual server-provisioning process.
+---
 
-The website's authenticated backend exposes `GET/POST /api/minecraft/servers`, `DELETE /api/minecraft/servers/:id`, `GET /api/minecraft/servers/:id/{server|players|groups|tracks}`, and `POST /api/minecraft/servers/:id/actions`. Action names are allowlisted (`create-group`, `delete-group`, `set-prefix`, `set-player-group`, `promote`, `demote`). These routes are restricted to Discord IDs listed in `DISCORD_ADMIN_USER_IDS`; each user's links are isolated to their Discord account.
+## Documentation & Links
 
-## Compatibility and support
-
-- Primary platform: Paper 26.3
-- Java: Java 25
-- Java Edition: Spigot/Paper-compatible server APIs
-- Proxy: Velocity server selection and server-switch plugin messaging
-- Bedrock: Geyser and Floodgate detection, with an external Bedrock gateway required
-- Storage: YAML files under `plugins/BadApple/`
-
-If a feature does not appear, verify that the required plugin or proxy is running and review the server console for BadApple startup messages.
-
-## Quick start
-
-1. Place the plugin jar into your Spigot/Paper `plugins/` folder.
-2. Start the server once so BadApple generates its default folders and config files.
-3. Edit your YAML groups/tracks under `plugins/BadApple/groups` and `plugins/BadApple/tracks`.
-4. Use `/groupmenu` or `/group` to manage permissions and assignments.
-5. Use `/cosmetics`, `/vanish`, and `/tp` for staff and player utilities.
-6. Use `/chunkmenu` to pre-load a world around your current chunk.
-7. For Bedrock support, install Geyser/Floodgate and restart the server.
-8. For a Velocity network, set `proxy.type: "velocity"` and configure matching server names.
-
-## Documentation
-
-Read the built-in repo wiki at:
-
-- `wiki/Home.md`
-- `wiki/Configuration.md`
-- `wiki/Command-Reference.md`
-- `wiki/Features.md`
-
-GitHub project:
-
-- Repository: https://github.com/Krumpy1337/BadApple
-- Wiki: https://github.com/Krumpy1337/BadApple/wiki
+- **[HTTP API v1 Reference](docs/API.md)**
+- **[Modrinth Publishing Guide](docs/MODRINTH.md)**
+- **[Changelog](CHANGELOG.md)**
+- **[GitHub Wiki](https://github.com/Krumpy1337/BadApple/wiki)** (`wiki/Home.md`, `wiki/Configuration.md`, `wiki/Command-Reference.md`, `wiki/Features.md`, `wiki/HTTP-API.md`)
 
 Maintainer: [Krumpy1337](https://github.com/Krumpy1337)
-
-## Notes
-
-This project is designed for servers that want a data-driven permissions model, simple staff tooling, and a menu-first management approach. The focus is on maintainability and easy user-editable YAML configuration rather than hardcoded values.

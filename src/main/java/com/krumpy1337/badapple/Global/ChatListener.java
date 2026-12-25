@@ -1,82 +1,305 @@
 package com.krumpy1337.badapple.Global;
 
+import com.krumpy1337.badapple.BadApple;
+import com.krumpy1337.badapple.Local.Commands.BroadcastCommand;
+import com.krumpy1337.badapple.Local.Commands.ChatMenuCommand;
 import com.krumpy1337.badapple.Local.Commands.GroupMenuCommand;
+import com.krumpy1337.badapple.Local.Commands.PluginsMenuCommand;
+import com.krumpy1337.badapple.Local.Commands.PrivateMessageCommand;
+import com.krumpy1337.badapple.Local.Commands.StaffChatCommand;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
-import net.md_5.bungee.api.chat.ClickEvent;
-import net.md_5.bungee.api.chat.HoverEvent;
-import net.md_5.bungee.api.chat.TextComponent;
-import net.md_5.bungee.api.chat.hover.content.Text;
+import com.krumpy1337.badapple.Local.Permissions.VanishManager;
+import com.krumpy1337.badapple.Local.PreGeneration.ChunkMenuCommand;
+import com.krumpy1337.badapple.Local.Storage.SqlStorage;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
+import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.AsyncPlayerChatEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Formats and broadcasts chat messages with rank prefix/name components and click/hover interactions.
+ * Formats and broadcasts chat messages with single Group hover, moderation guards, styling, mentions, and Postgres relay.
  */
 public class ChatListener implements Listener {
-    GroupManager groupManager = new GroupManager();
+    private static final long ANTI_SPAM_MIN_INTERVAL_MS = 750L;
+    private static final long ANTI_SPAM_DUPLICATE_WINDOW_MS = 10_000L;
+
+    private final BadApple plugin;
+    private final SqlStorage sqlStorage;
+    private final GroupManager groupManager = new GroupManager();
+    private final AtomicLong lastSeenChatId = new AtomicLong(0L);
+    private final Map<UUID, Long> lastChatAt = new ConcurrentHashMap<>();
+    private final Map<UUID, LastMessageRecord> lastMessages = new ConcurrentHashMap<>();
+
+    public ChatListener(BadApple plugin, SqlStorage sqlStorage) {
+        this.plugin = plugin;
+        this.sqlStorage = sqlStorage;
+    }
+
+    public boolean isCrossServerChatEnabled() {
+        return plugin != null && plugin.getConfig().getBoolean("chat.cross-server", false);
+    }
+
+    public String resolveDisplayServerName() {
+        return resolveServerLabel(plugin);
+    }
+
+    public static String resolveServerLabel(BadApple plugin) {
+        if (plugin == null) return "Server";
+        String raw = plugin.getConfig().getString("server.name", "");
+        if (raw == null || raw.isBlank()) {
+            raw = plugin.getConfig().getString("server.mode", "Server");
+        }
+        String trimmed = raw == null ? "Server" : raw.trim();
+        if (trimmed.isEmpty()) return "Server";
+        if ("smp".equalsIgnoreCase(trimmed)) return "SMP";
+        if ("lobby".equalsIgnoreCase(trimmed)) return "Lobby";
+        return Character.toUpperCase(trimmed.charAt(0)) + trimmed.substring(1);
+    }
+
+    public void startCrossServerPoller() {
+        if (plugin == null || sqlStorage == null || !sqlStorage.isPostgres()) return;
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            lastSeenChatId.set(sqlStorage.getLatestChatId());
+            Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, () -> {
+                String localServer = resolveDisplayServerName();
+                List<SqlStorage.ChatRecord> incoming = sqlStorage.fetchChatSince(lastSeenChatId.get(), localServer, 25);
+                for (SqlStorage.ChatRecord rec : incoming) {
+                    lastSeenChatId.accumulateAndGet(rec.id(), Math::max);
+                    String channel = rec.channel() == null ? "global" : rec.channel();
+                    switch (channel) {
+                        case "staff" -> StaffChatCommand.broadcastLocal(groupManager, rec.serverName(), rec.senderName(), rec.message());
+                        case "pm" -> {
+                            Player target = Bukkit.getPlayerExact(rec.targetName());
+                            if (target != null && groupManager.isPrivateMessagesEnabled(target)) {
+                                PrivateMessageCommand.deliverIncoming(target, rec.serverName(), rec.senderName(), rec.message());
+                            }
+                        }
+                        case "broadcast" -> Bukkit.getScheduler().runTask(plugin, () ->
+                                BroadcastCommand.displayBroadcastLocal(rec.message()));
+                        default -> {
+                            if (isCrossServerChatEnabled()) {
+                                broadcastFormatted(rec.serverName(), rec.senderName(), rec.senderName(),
+                                        rec.groupName(), rec.prefix(), rec.suffix(), rec.message(), true);
+                            }
+                        }
+                    }
+                }
+            }, 10L, 10L);
+        });
+    }
 
     @EventHandler
     public void chat(AsyncPlayerChatEvent chatEvent) {
         Player player = chatEvent.getPlayer();
-        if (GroupMenuCommand.hasPendingInput(player)) {
+        if (GroupMenuCommand.hasPendingInput(player)
+                || ChunkMenuCommand.hasPendingInput(player)
+                || PluginsMenuCommand.hasPendingInput(player)
+                || ChatMenuCommand.hasPendingInput(player)) {
             chatEvent.setCancelled(true);
             return;
         }
 
-        if (player.hasMetadata("muted")) {
+        if (StaffChatCommand.isStaffChatToggled(player)) {
             chatEvent.setCancelled(true);
-            player.sendMessage("§cYou are muted and cannot speak.");
+            StaffChatCommand.sendStaffMessage(plugin, sqlStorage, groupManager, player, chatEvent.getMessage());
             return;
         }
 
+        if (groupManager.isMuted(player) || player.hasMetadata("muted")) {
+            chatEvent.setCancelled(true);
+            player.sendMessage(Component.text("You are muted and cannot speak.", NamedTextColor.RED));
+            return;
+        }
+
+        boolean bypasses = groupManager.isStaff(player) || player.hasPermission("badapple.bypass");
+        String msg = chatEvent.getMessage();
+        long now = System.currentTimeMillis();
+
+        if (!bypasses) {
+            if (plugin.getConfig().getBoolean("chat.muted", false)) {
+                chatEvent.setCancelled(true);
+                player.sendMessage(Component.text("Global chat is currently muted by staff.", NamedTextColor.RED));
+                return;
+            }
+
+            int slowSeconds = plugin.getConfig().getInt("chat.slowmode-seconds", 0);
+            if (slowSeconds > 0) {
+                Long prev = lastChatAt.get(player.getUniqueId());
+                if (prev != null) {
+                    long elapsed = now - prev;
+                    long required = slowSeconds * 1000L;
+                    if (elapsed < required) {
+                        chatEvent.setCancelled(true);
+                        double rem = (required - elapsed) / 1000.0;
+                        player.sendMessage(Component.text(
+                                String.format(Locale.US, "Chat slowmode is active. Please wait %.1fs.", rem),
+                                NamedTextColor.RED));
+                        return;
+                    }
+                }
+            }
+
+            if (plugin.getConfig().getBoolean("chat.anti-spam", true)) {
+                Long prev = lastChatAt.get(player.getUniqueId());
+                if (prev != null && (now - prev) < ANTI_SPAM_MIN_INTERVAL_MS) {
+                    chatEvent.setCancelled(true);
+                    player.sendMessage(Component.text("You are sending messages too quickly.", NamedTextColor.RED));
+                    return;
+                }
+                LastMessageRecord lastRec = lastMessages.get(player.getUniqueId());
+                if (lastRec != null
+                        && (now - lastRec.timestamp()) < ANTI_SPAM_DUPLICATE_WINDOW_MS
+                        && lastRec.normalizedMessage().equals(msg.trim().toLowerCase(Locale.ROOT))) {
+                    chatEvent.setCancelled(true);
+                    player.sendMessage(Component.text("Please do not repeat the same message.", NamedTextColor.RED));
+                    return;
+                }
+            }
+
+            msg = TextUtil.filterBlockedWords(msg, plugin.getConfig().getStringList("chat.blocked-words"));
+        }
+
+        lastChatAt.put(player.getUniqueId(), now);
+        lastMessages.put(player.getUniqueId(), new LastMessageRecord(msg.trim().toLowerCase(Locale.ROOT), now));
         chatEvent.setCancelled(true);
 
         String groupName = groupManager.getGroup(player);
         String rankName = (groupName == null || groupName.isEmpty()) ? "Player" : groupName;
-        String roleName = resolveRoleName(rankName);
-
         String prefixText = groupManager.groupPrefix(groupName);
         String suffixText = groupManager.getUserSuffix(player);
-        String formattedSuffix = suffixText == null || suffixText.trim().isEmpty() ? "" : ChatColor.translateAlternateColorCodes('&', suffixText.trim());
-        String displayName = player.getName() + (formattedSuffix.isEmpty() ? "" : " " + formattedSuffix);
+        String displayName = player.getDisplayName();
+        boolean canUseColors = plugin.getConfig().getBoolean("chat.allow-player-colors", false)
+                || player.hasPermission("badapple.chat.color")
+                || bypasses;
 
-        TextComponent rankComponent = new TextComponent(prefixText.isEmpty() ? "" : ColorUtil.FormatMessage(prefixText));
-        rankComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(
-                "Rank: " + rankName + "\nRole: " + roleName
-        )));
+        boolean crossServer = isCrossServerChatEnabled();
+        String serverTag = crossServer ? resolveDisplayServerName() : null;
+        broadcastFormatted(serverTag, player.getName(), displayName, rankName, prefixText, suffixText, msg, canUseColors);
+        notifyMentions(player, msg, bypasses);
 
-        TextComponent nameComponent = new TextComponent(displayName);
-        nameComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(
-                "Rank: " + rankName + "\nRole: " + roleName + "\nClick to message @" + player.getName()
-        )));
-        nameComponent.setClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/msg " + player.getName() + " "));
-
-        TextComponent messageArrow = new TextComponent(ChatColor.translateAlternateColorCodes('&', " §a>> "));
-        TextComponent messageComponent = new TextComponent(chatEvent.getMessage());
-
-        Bukkit.spigot().broadcast(rankComponent, nameComponent, messageArrow, messageComponent);
-    }
-
-    private String resolveRoleName(String rankName) {
-        if (rankName == null || rankName.isEmpty()) {
-            return "Player";
-        }
-
-        switch (rankName.toLowerCase()) {
-            case "admin":
-                return "Administrator";
-            case "mod":
-                return "Moderator";
-            case "developer":
-                return "Developer";
-            case "dev":
-                return "Developer";
-            default:
-                return rankName;
+        if (crossServer && sqlStorage != null && sqlStorage.isPostgres()) {
+            sqlStorage.publishChat(
+                    resolveDisplayServerName(),
+                    "global",
+                    "",
+                    player.getUniqueId().toString(),
+                    player.getName(),
+                    rankName,
+                    prefixText,
+                    suffixText == null ? "" : suffixText.trim(),
+                    msg
+            );
         }
     }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        UUID uuid = event.getPlayer().getUniqueId();
+        lastChatAt.remove(uuid);
+        lastMessages.remove(uuid);
+    }
+
+    public Component buildPreviewComponent(Player viewer) {
+        String groupName = groupManager.getGroup(viewer);
+        String rankName = (groupName == null || groupName.isEmpty()) ? "Player" : groupName;
+        String prefixText = groupManager.groupPrefix(groupName);
+        String suffixText = groupManager.getUserSuffix(viewer);
+        String serverTag = isCrossServerChatEnabled() ? resolveDisplayServerName() : null;
+        return buildMessageComponent(serverTag, viewer.getName(), viewer.getDisplayName(), rankName,
+                prefixText, suffixText, "Hello from BadApple chat!", false, true);
+    }
+
+    private void notifyMentions(Player sender, String message, boolean senderIsStaff) {
+        if (!plugin.getConfig().getBoolean("chat.mentions", true)) return;
+        String lower = message.toLowerCase(Locale.ROOT);
+        if (!lower.contains("@")) return;
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            for (Player recipient : Bukkit.getOnlinePlayers()) {
+                if (recipient.getUniqueId().equals(sender.getUniqueId())) continue;
+                if (VanishManager.isVanished(recipient) && !senderIsStaff) continue;
+                if (!groupManager.isPrivateMessagesEnabled(recipient)) continue;
+                if (lower.contains("@" + recipient.getName().toLowerCase(Locale.ROOT))) {
+                    recipient.playSound(recipient.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.7f, 1.2f);
+                }
+            }
+        });
+    }
+
+    private void broadcastFormatted(String serverTagOrNull, String senderName, String displayName, String groupName,
+                                    String prefixText, String suffixText, String message, boolean canUseColors) {
+        Component playerMessage = buildMessageComponent(
+                serverTagOrNull, senderName, displayName, groupName, prefixText, suffixText, message, false, canUseColors);
+        Component staffMessage = buildMessageComponent(
+                serverTagOrNull, senderName, displayName, groupName, prefixText, suffixText, message, true, canUseColors);
+
+        for (Player recipient : Bukkit.getOnlinePlayers()) {
+            recipient.sendMessage(groupManager.isStaff(recipient) ? staffMessage : playerMessage);
+        }
+        Bukkit.getConsoleSender().sendMessage(playerMessage);
+    }
+
+    private Component buildMessageComponent(String serverTagOrNull, String senderName, String displayName, String groupName,
+                                            String prefixText, String suffixText, String message,
+                                            boolean staffView, boolean canUseColors) {
+        String groupDisplay = (groupName == null || groupName.isEmpty()) ? "Player" : groupName;
+
+        Component serverComp = Component.empty();
+        if (serverTagOrNull != null && !serverTagOrNull.isBlank()) {
+            String tagFormat = plugin.getConfig().getString("chat.server-tag-format", "&8[&b{server}&8] ");
+            serverComp = TextUtil.parse(tagFormat.replace("{server}", serverTagOrNull));
+        }
+
+        Component prefixComp = (prefixText == null || prefixText.isEmpty())
+                ? Component.empty()
+                : TextUtil.parse(prefixText)
+                .hoverEvent(HoverEvent.showText(Component.text("Group: " + groupDisplay)));
+
+        boolean showNicks = plugin.getConfig().getBoolean("chat.show-nicknames", true);
+        String nameColor = plugin.getConfig().getString("chat.name-color", "&f");
+        Component baseNameComp;
+        if (showNicks && displayName != null && !displayName.isBlank() && !displayName.equals(senderName)) {
+            baseNameComp = TextUtil.parse(displayName);
+        } else {
+            baseNameComp = TextUtil.parse(nameColor + senderName);
+        }
+        if (suffixText != null && !suffixText.trim().isEmpty()) {
+            baseNameComp = baseNameComp.append(Component.space()).append(TextUtil.parse(suffixText.trim()));
+        }
+
+        String sepTpl = plugin.getConfig().getString("chat.separator", " &a>> ");
+        Component separator = TextUtil.parse(sepTpl);
+
+        String msgColor = plugin.getConfig().getString("chat.message-color", "&f");
+        Component messageComp = canUseColors
+                ? TextUtil.parseSafePlayerText(msgColor + message)
+                : TextUtil.formatLiteralWithPrefixStyle(msgColor, message);
+
+        Component interactiveName = staffView
+                ? baseNameComp
+                .hoverEvent(HoverEvent.showText(Component.text(
+                        "Group: " + groupDisplay + "\nClick to open Staff Profile")))
+                .clickEvent(ClickEvent.runCommand("/profile " + senderName))
+                : baseNameComp
+                .hoverEvent(HoverEvent.showText(Component.text(
+                        "Group: " + groupDisplay + "\nClick to message @" + senderName)))
+                .clickEvent(ClickEvent.suggestCommand("/msg " + senderName + " "));
+
+        return serverComp.append(prefixComp).append(interactiveName).append(separator).append(messageComp);
+    }
+
+    private record LastMessageRecord(String normalizedMessage, long timestamp) {}
 }

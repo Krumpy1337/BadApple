@@ -1,47 +1,138 @@
 package com.krumpy1337.badapple.Local.Listeners;
 
+import com.krumpy1337.badapple.BadApple;
+import com.krumpy1337.badapple.Global.TextUtil;
+import com.krumpy1337.badapple.Local.Commands.CosmeticsCommand;
+import com.krumpy1337.badapple.Local.Commands.PlayerPreferencesMenu;
+import com.krumpy1337.badapple.Local.Commands.SpawnCommand;
+import com.krumpy1337.badapple.Local.GUI.ServerSelector;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import com.krumpy1337.badapple.Local.Permissions.PermissionManager;
 import com.krumpy1337.badapple.Local.Permissions.VanishManager;
-import com.krumpy1337.badapple.Local.Players.Data.SetupPlayerFile;
+import com.krumpy1337.badapple.Local.Storage.SqlStorage;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
+import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
-import org.bukkit.event.Listener;
 import org.bukkit.event.EventPriority;
-import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.event.player.PlayerQuitEvent;
-import org.bukkit.event.player.PlayerInteractEvent;
-import org.bukkit.event.inventory.InventoryClickEvent;
-import org.bukkit.inventory.Inventory;
-import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.ItemFlag;
-import org.bukkit.inventory.meta.ItemMeta;
-import org.bukkit.Material;
-import org.bukkit.Bukkit;
+import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
-import org.bukkit.event.player.PlayerToggleFlightEvent;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.FoodLevelChangeEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerLoginEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerToggleFlightEvent;
+import org.bukkit.event.weather.WeatherChangeEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.ItemFlag;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
-import com.krumpy1337.badapple.BadApple;
-import java.util.Arrays;
+
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
+import java.util.Collections;
+import java.util.Locale;
 
 /**
- * Listens for player joins/quits to initialize data, apply permissions, vanish state and update the tab list.
+ * Handles player logins (maintenance), joins, server-mode hotbars/gamemodes, double-jump, and quits.
  */
 public class PlayerJoinListener implements Listener {
-    SetupPlayerFile setupPlayerFile = new SetupPlayerFile();
-    GroupManager groupManager = new GroupManager();
+    private static final String ITEM_COSMETICS = "§dCosmetics";
+    private static final String ITEM_SELECTOR = "§aServer Selector";
+    private static final String ITEM_PREFS = "§bPreferences";
+
+    private final GroupManager groupManager;
+    private final CosmeticsCommand cosmeticsCommand;
+    private final PlayerPreferencesMenu preferencesMenu;
+    private final SqlStorage sqlStorage;
+
+    public PlayerJoinListener(GroupManager groupManager, CosmeticsCommand cosmeticsCommand,
+                              PlayerPreferencesMenu preferencesMenu, SqlStorage sqlStorage) {
+        this.groupManager = groupManager;
+        this.cosmeticsCommand = cosmeticsCommand;
+        this.preferencesMenu = preferencesMenu;
+        this.sqlStorage = sqlStorage;
+    }
+
+    public boolean isLobbyMode(BadApple plugin) {
+        return plugin.isVelocityProxy()
+                && "lobby".equalsIgnoreCase(plugin.getConfig().getString("server.mode", ""));
+    }
 
     @EventHandler(priority = EventPriority.HIGHEST)
-    public int onPlayerJoin(PlayerJoinEvent playerJoinEvent) {
+    public void onAsyncPreLogin(AsyncPlayerPreLoginEvent event) {
+        if (event.getLoginResult() != AsyncPlayerPreLoginEvent.Result.ALLOWED) return;
+        if (sqlStorage != null && sqlStorage.isEnabled()) {
+            SqlStorage.PunishmentRecord ban = sqlStorage.getActiveBan(event.getUniqueId());
+            if (ban != null) {
+                String dur = ban.expiresAt() <= 0L
+                        ? "Permanent"
+                        : "Expires in " + formatRemaining(ban.expiresAt() - System.currentTimeMillis());
+                Component msg = Component.text("You are banned from this network.\n\n", NamedTextColor.RED)
+                        .append(Component.text("Reason: ", NamedTextColor.GRAY))
+                        .append(Component.text(ban.reason().isBlank() ? "Banned by staff" : ban.reason(), NamedTextColor.WHITE))
+                        .append(Component.text("\nDuration: ", NamedTextColor.GRAY))
+                        .append(Component.text(dur, NamedTextColor.YELLOW))
+                        .append(Component.text("\nBy: ", NamedTextColor.GRAY))
+                        .append(Component.text(ban.actorName(), NamedTextColor.AQUA));
+                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_BANNED, msg);
+                return;
+            }
+        }
+        groupManager.preloadPlayerAsync(event.getUniqueId(), event.getName());
+    }
+
+    private static String formatRemaining(long ms) {
+        if (ms <= 0L) return "soon";
+        long sec = ms / 1000L;
+        long d = sec / 86400L;
+        long h = (sec % 86400L) / 3600L;
+        long m = (sec % 3600L) / 60L;
+        if (d > 0) return d + "d " + h + "h";
+        if (h > 0) return h + "h " + m + "m";
+        return Math.max(1L, m) + "m";
+    }
+
+    @SuppressWarnings("deprecation")
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onPlayerLogin(PlayerLoginEvent event) {
+        BadApple plugin = BadApple.getPlugin(BadApple.class);
+        if (!plugin.getConfig().getBoolean("maintenance.enabled", false)) return;
+        Player player = event.getPlayer();
+        if (player.isOp() || player.hasPermission("badapple.admin") || player.hasPermission("badapple.bypass")) {
+            return;
+        }
+        String kickMsg = plugin.getConfig().getString("messages.maintenance-kick",
+                "<red>Server is currently in maintenance mode. Please try again later.</red>");
+        event.disallow(PlayerLoginEvent.Result.KICK_WHITELIST, TextUtil.parse(kickMsg));
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onPlayerJoin(PlayerJoinEvent playerJoinEvent) {
         Player player = playerJoinEvent.getPlayer();
+        BadApple plugin = BadApple.getPlugin(BadApple.class);
+        if (plugin.getConfig().getBoolean("messages.show-join-quit", true)) {
+            String tpl = plugin.getConfig().getString("messages.join", "&8[&a+&8] &f{player}");
+            playerJoinEvent.joinMessage(TextUtil.parse(tpl.replace("{player}", player.getName())));
+        } else {
+            playerJoinEvent.joinMessage(null);
+        }
 
-        // Ensure no other plugin shows a join message after us by clearing at highest priority
-        playerJoinEvent.setJoinMessage(null);
-
-        setupPlayerFile.newPlayer(player);
         if (groupManager.getGroup(player) == null || groupManager.getGroup(player).trim().isEmpty()) {
             groupManager.setGroup(player, "Copper");
         }
@@ -49,207 +140,280 @@ public class PlayerJoinListener implements Listener {
         VanishManager.refreshForJoin(player);
         groupManager.TabManager();
 
-        // If player is in the lobby world, give server selector compass (only when velocity proxy is enabled and this server isn't 'smp')
-        try {
-            BadApple plugin = BadApple.getPlugin(BadApple.class);
-            String serverName = plugin == null ? "" : plugin.getConfig().getString("server.name", "");
-            boolean serverIsSmp = serverName != null && serverName.equalsIgnoreCase("smp");
-            boolean velocityEnabled = plugin != null && plugin.isVelocityProxy();
+        applyServerMode(player);
+        if (isLobbyMode(plugin) && SpawnCommand.hasConfiguredSpawn(plugin)) {
+            player.teleport(SpawnCommand.getSpawnLocation(plugin, player.getWorld()));
+        }
 
-            if (velocityEnabled && !serverIsSmp && player.getWorld() != null && "lobby".equalsIgnoreCase(player.getWorld().getName())) {
-                boolean hasSelector = false;
-                for (ItemStack it : player.getInventory().getContents()) {
-                    if (it == null) continue;
-                    if (it.hasItemMeta() && it.getItemMeta().hasDisplayName() && "§aServer Selector".equals(it.getItemMeta().getDisplayName())) {
-                        hasSelector = true;
-                        break;
-                    }
-                }
-                if (!hasSelector) {
-                    ItemStack compass = new ItemStack(Material.COMPASS);
-                    ItemMeta meta = compass.getItemMeta();
-                    if (meta != null) {
-                        meta.setDisplayName("§aServer Selector");
-                        meta.setLore(Arrays.asList("§7Right-click to choose a server"));
-                        meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
-                        compass.setItemMeta(meta);
-                    }
-                    // Place compass in middle hotbar slot (index 4) and make it unmovable via click handler
-                    player.getInventory().setItem(4, compass);
-                }
+        if (plugin.isVelocityProxy()) {
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (player.isOnline()) ServerSelector.requestServerList(plugin, player);
+            }, 10L);
+        }
+    }
 
-                    // If player is in lobby world, give cosmetics chest in hotbar slot 8
-                    try {
-                        if (player.getWorld() != null && "lobby".equalsIgnoreCase(player.getWorld().getName())) {
-                            ItemStack cosmeticsItem = new ItemStack(Material.CHEST);
-                            ItemMeta cm = cosmeticsItem.getItemMeta();
-                            if (cm != null) {
-                                cm.setDisplayName("§aCosmetics");
-                                cm.setLore(Arrays.asList("§7Open cosmetics menu"));
-                                cosmeticsItem.setItemMeta(cm);
-                            }
-                            ItemStack current = player.getInventory().getItem(8);
-                            if (current == null || current.getType() == Material.AIR || !current.hasItemMeta() || !current.getItemMeta().hasDisplayName() || !"§aCosmetics".equals(current.getItemMeta().getDisplayName())) {
-                                player.getInventory().setItem(8, cosmeticsItem);
-                            }
-                        }
-                    } catch (Exception ignored) {}
+    public void applyServerMode(Player player) {
+        if (player == null || !player.isOnline()) return;
+        BadApple plugin = BadApple.getPlugin(BadApple.class);
+        String mode = plugin.getConfig().getString("server.mode", "smp").trim().toLowerCase(Locale.ROOT);
 
-                    // Enable allowFlight so PlayerToggleFlightEvent fires for double-space
-                    try {
-                        player.setAllowFlight(true);
-                    } catch (Exception ignored) {}
-            } else {
-                    // Not in lobby or not velocity: ensure flight disabled
-                    try {
-                        player.setAllowFlight(false);
-                    } catch (Exception ignored) {}
+        if ("lobby".equals(mode) && plugin.isVelocityProxy()) {
+            if (!VanishManager.isVanished(player)) {
+                player.setGameMode(GameMode.ADVENTURE);
             }
-        } catch (Exception ignored) {}
+            giveLobbyItems(player);
+            player.setAllowFlight(groupManager.isDoubleJumpEnabled(player));
+            if (groupManager.isLobbySpeedEnabled(player)) {
+                player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, Integer.MAX_VALUE, 1, false, false, false));
+            } else {
+                player.removePotionEffect(PotionEffectType.SPEED);
+            }
+            preferencesMenu.applyPlayerVisibility(player);
+            return;
+        }
 
-        return 0;
+        removeLobbyItems(player);
+        player.removePotionEffect(PotionEffectType.SPEED);
+        if ("creative".equals(mode)) {
+            player.setGameMode(GameMode.CREATIVE);
+            player.setAllowFlight(true);
+        } else if ("minigame".equals(mode)) {
+            player.setGameMode(GameMode.ADVENTURE);
+            applyPersistedFlight(player);
+        } else {
+            // default: smp
+            if (!VanishManager.isVanished(player) && player.getGameMode() == GameMode.ADVENTURE) {
+                player.setGameMode(GameMode.SURVIVAL);
+            }
+            applyPersistedFlight(player);
+        }
+    }
+
+    private void applyPersistedFlight(Player player) {
+        GameMode mode = player.getGameMode();
+        if (mode == GameMode.CREATIVE || mode == GameMode.SPECTATOR) {
+            player.setAllowFlight(true);
+            return;
+        }
+        boolean hasFlyPerm = player.isOp() || player.hasPermission("badapple.fly");
+        if (hasFlyPerm && groupManager.isFlyEnabled(player)) {
+            player.setAllowFlight(true);
+            if (!player.isOnGround()) {
+                player.setFlying(true);
+            }
+        } else {
+            player.setAllowFlight(false);
+        }
+    }
+
+    private void giveLobbyItems(Player player) {
+        // Slot 0: Cosmetics Chest
+        player.getInventory().setItem(0, makeLobbyItem(Material.CHEST, ITEM_COSMETICS, "§7Right-click to open cosmetics"));
+        // Slot 4: Server Selector Compass
+        player.getInventory().setItem(4, makeLobbyItem(Material.COMPASS, ITEM_SELECTOR, "§7Right-click to choose a server"));
+        // Slot 8: User Preferences Cog
+        player.getInventory().setItem(8, makeLobbyItem(Material.COMPARATOR, ITEM_PREFS, "§7Right-click to change preferences"));
+    }
+
+    private void removeLobbyItems(Player player) {
+        var inv = player.getInventory();
+        for (int i = 0; i < inv.getSize(); i++) {
+            ItemStack item = inv.getItem(i);
+            if (isLobbyItem(item)) inv.setItem(i, null);
+        }
+    }
+
+    private ItemStack makeLobbyItem(Material mat, String name, String loreLine) {
+        ItemStack item = new ItemStack(mat);
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(name);
+            meta.setLore(Collections.singletonList(loreLine));
+            meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    private boolean isLobbyItem(ItemStack item) {
+        return hasDisplayName(item, ITEM_COSMETICS)
+                || hasDisplayName(item, ITEM_SELECTOR)
+                || hasDisplayName(item, ITEM_PREFS);
+    }
+
+    private boolean hasDisplayName(ItemStack item, String name) {
+        return item != null && item.hasItemMeta() && item.getItemMeta().hasDisplayName()
+                && name.equals(item.getItemMeta().getDisplayName());
     }
 
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent playerQuitEvent) {
         Player player = playerQuitEvent.getPlayer();
+        GameMode mode = player.getGameMode();
+        BadApple plugin = BadApple.getPlugin(BadApple.class);
+        if (!isLobbyMode(plugin) && (mode == GameMode.SURVIVAL || mode == GameMode.ADVENTURE)) {
+            groupManager.setFlyEnabled(player, player.getAllowFlight());
+        }
+        groupManager.flushPlayerSync(player);
         PermissionManager.clearPermissions(player);
-        playerQuitEvent.setQuitMessage(null);
+        groupManager.evictPlayer(player.getUniqueId());
+        if (plugin.getConfig().getBoolean("messages.show-join-quit", true)) {
+            String tpl = plugin.getConfig().getString("messages.quit", "&8[&c-&8] &f{player}");
+            playerQuitEvent.quitMessage(TextUtil.parse(tpl.replace("{player}", player.getName())));
+        } else {
+            playerQuitEvent.quitMessage(null);
+        }
+    }
+
+    @EventHandler
+    public void onPlayerDropItem(PlayerDropItemEvent event) {
+        if (isLobbyItem(event.getItemDrop().getItemStack())) {
+            event.setCancelled(true);
+        }
     }
 
     @EventHandler
     public void onPlayerInteract(PlayerInteractEvent event) {
-        Player player = event.getPlayer();
-
-        // Only handle right-click actions
         Action action = event.getAction();
         if (action != Action.RIGHT_CLICK_AIR && action != Action.RIGHT_CLICK_BLOCK) return;
 
-        // Determine item in hand more reliably
+        Player player = event.getPlayer();
         ItemStack item = event.getItem();
-        if (item == null) {
+        if (item == null || item.getType() == Material.AIR) {
             item = player.getInventory().getItemInMainHand();
-            if (item == null || item.getType() == Material.AIR) {
-                item = player.getInventory().getItemInOffHand();
-            }
         }
+        if (item == null || item.getType() == Material.AIR) return;
 
-        if (item == null) return;
-
-        // Cosmetics hotbar click: allow opening cosmetics when holding the cosmetics chest in lobby
-        if (item.getType() == Material.CHEST && item.hasItemMeta() && item.getItemMeta().hasDisplayName() && "§aCosmetics".equals(item.getItemMeta().getDisplayName())) {
-            if (player.getWorld() != null && "lobby".equalsIgnoreCase(player.getWorld().getName())) {
-                event.setCancelled(true);
-                try {
-                    new com.krumpy1337.badapple.Local.Commands.CosmeticsCommand().openMenu(player);
-                } catch (Exception ignored) {}
-                return;
-            }
-        }
-
-        if (item.getType() != Material.COMPASS) return;
-        if (!item.hasItemMeta() || !item.getItemMeta().hasDisplayName()) return;
-        if (!"§aServer Selector".equals(item.getItemMeta().getDisplayName())) return;
-
-        // Only allow server selector in lobby world and when velocity integration enabled
         BadApple plugin = BadApple.getPlugin(BadApple.class);
-        boolean velocityEnabled = plugin != null && plugin.isVelocityProxy();
-        if (player.getWorld() == null || !"lobby".equalsIgnoreCase(player.getWorld().getName()) || !velocityEnabled) return;
-
-        event.setCancelled(true);
-        // Open the shared Server Selector GUI
-        com.krumpy1337.badapple.Local.GUI.ServerSelector.openSelector(player);
+        if (hasDisplayName(item, ITEM_COSMETICS)) {
+            event.setCancelled(true);
+            cosmeticsCommand.openMenu(player);
+            return;
+        }
+        if (hasDisplayName(item, ITEM_PREFS)) {
+            event.setCancelled(true);
+            preferencesMenu.openMenu(player);
+            return;
+        }
+        if (hasDisplayName(item, ITEM_SELECTOR) && plugin.isVelocityProxy()) {
+            event.setCancelled(true);
+            ServerSelector.openSelector(player);
+        }
     }
 
     @EventHandler
     public void onInventoryClick(InventoryClickEvent event) {
-        if (!(event.getWhoClicked() instanceof Player)) return;
-        Player player = (Player) event.getWhoClicked();
+        if (!(event.getWhoClicked() instanceof Player player)) return;
 
-        // Prevent moving the Server Selector item in player's inventory
         if (event.getClickedInventory() != null && event.getClickedInventory().equals(player.getInventory())) {
-            ItemStack clicked = event.getCurrentItem();
-            if (clicked != null && clicked.hasItemMeta() && clicked.getItemMeta().hasDisplayName()) {
-                String d = clicked.getItemMeta().getDisplayName();
-                if ("§aServer Selector".equals(d) || "§aCosmetics".equals(d)) {
-                    event.setCancelled(true);
-                    return;
-                }
+            if (isLobbyItem(event.getCurrentItem())) {
+                event.setCancelled(true);
+                return;
             }
         }
 
-        if (event.getView() == null || event.getView().getTitle() == null) return;
-        if (!com.krumpy1337.badapple.Local.GUI.ServerSelector.TITLE.equals(event.getView().getTitle())) return;
+        Inventory top = event.getView().getTopInventory();
+        if (!(top.getHolder() instanceof ServerSelector.ServerSelectorHolder)) return;
         event.setCancelled(true);
+        if (event.getClickedInventory() != top) return;
 
         ItemStack clicked = event.getCurrentItem();
-        if (clicked == null || !clicked.hasItemMeta() || !clicked.getItemMeta().hasDisplayName()) return;
-        String name = clicked.getItemMeta().getDisplayName();
-        if (name.contains("SMP")) {
+        if (clicked == null || !clicked.hasItemMeta()) return;
+
+        BadApple plugin = BadApple.getPlugin(BadApple.class);
+        String targetServer = clicked.getItemMeta().getPersistentDataContainer()
+                .get(ServerSelector.serverKey(plugin), PersistentDataType.STRING);
+        if (targetServer != null && !targetServer.isBlank()) {
+            connectServer(player, targetServer);
+            return;
+        }
+
+        String name = clicked.getItemMeta().hasDisplayName() ? clicked.getItemMeta().getDisplayName() : "";
+        if (name.contains("Close")) {
             player.closeInventory();
-            BadApple plugin = BadApple.getPlugin(BadApple.class);
-            boolean velocityEnabled = plugin != null && plugin.isVelocityProxy();
-            if (velocityEnabled && plugin != null) {
-                // Try plugin messaging first
-                if (sendConnect(plugin, player, "smp")) return;
-            }
-            if (plugin != null) {
-                Bukkit.getScheduler().runTask(plugin, () -> player.performCommand("server smp"));
-            } else {
-                player.performCommand("server smp");
-            }
-        } else if (name.contains("Lobby")) {
-            player.closeInventory();
-            BadApple plugin = BadApple.getPlugin(BadApple.class);
-            boolean velocityEnabled = plugin != null && plugin.isVelocityProxy();
-            if (velocityEnabled && plugin != null) {
-                if (sendConnect(plugin, player, "lobby")) return;
-            }
-            if (plugin != null) {
-                Bukkit.getScheduler().runTask(plugin, () -> player.performCommand("server lobby"));
-            } else {
-                player.performCommand("server lobby");
-            }
         } else if (name.contains("Cosmetics")) {
             player.closeInventory();
-            try {
-                new com.krumpy1337.badapple.Local.Commands.CosmeticsCommand().openMenu(player);
-            } catch (Exception ignored) {}
+            cosmeticsCommand.openMenu(player);
         }
+    }
+
+    private void connectServer(Player player, String targetServer) {
+        player.closeInventory();
+        BadApple plugin = BadApple.getPlugin(BadApple.class);
+        if (plugin.isVelocityProxy() && sendConnect(plugin, player, targetServer)) {
+            return;
+        }
+        Bukkit.getScheduler().runTask(plugin, () -> player.performCommand("server " + targetServer));
     }
 
     @EventHandler
     public void onPlayerToggleFlight(PlayerToggleFlightEvent event) {
         Player p = event.getPlayer();
-        if (p.getWorld() == null || !"lobby".equalsIgnoreCase(p.getWorld().getName())) return;
-        // Only handle attempts to start flying (double-space triggers toggle)
+        BadApple plugin = BadApple.getPlugin(BadApple.class);
+        if (!isLobbyMode(plugin) || p.getGameMode() != GameMode.ADVENTURE) return;
+        if (!groupManager.isDoubleJumpEnabled(p)) return;
         if (!event.isFlying()) return;
-        // Cancel actual flight and propel forward
+
         event.setCancelled(true);
         p.setFlying(false);
         Vector dir = p.getLocation().getDirection().clone();
         dir.setY(0);
-        if (dir.lengthSquared() == 0) {
-            // If no direction, default forward along player's yaw
-            dir = p.getLocation().getDirection().clone();
-        }
+        if (dir.lengthSquared() == 0) dir = p.getLocation().getDirection().clone();
         dir.normalize();
-        // Launch forward ~5 blocks worth of velocity; tuned empirically
-        Vector launch = dir.multiply(1.6);
-        launch.setY(0.5);
+        Vector launch = dir.multiply(1.6).setY(0.5);
         p.setVelocity(launch);
     }
 
     @EventHandler
     public void onPlayerChangedWorld(PlayerChangedWorldEvent event) {
+        applyServerMode(event.getPlayer());
+    }
+
+    @EventHandler
+    public void onBlockBreak(BlockBreakEvent event) {
+        BadApple plugin = BadApple.getPlugin(BadApple.class);
+        if (!isLobbyMode(plugin)) return;
         Player p = event.getPlayer();
-        try {
-            if (p.getWorld() != null && "lobby".equalsIgnoreCase(p.getWorld().getName())) {
-                p.setAllowFlight(true);
-            } else {
-                p.setAllowFlight(false);
-            }
-        } catch (Exception ignored) {}
+        if (p.getGameMode() == GameMode.CREATIVE && (p.isOp() || p.hasPermission("badapple.admin"))) return;
+        event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onBlockPlace(BlockPlaceEvent event) {
+        BadApple plugin = BadApple.getPlugin(BadApple.class);
+        if (!isLobbyMode(plugin)) return;
+        Player p = event.getPlayer();
+        if (p.getGameMode() == GameMode.CREATIVE && (p.isOp() || p.hasPermission("badapple.admin"))) return;
+        event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onFoodLevelChange(FoodLevelChangeEvent event) {
+        BadApple plugin = BadApple.getPlugin(BadApple.class);
+        if (!isLobbyMode(plugin)) return;
+        event.setCancelled(true);
+        if (event.getEntity() instanceof Player p) {
+            p.setFoodLevel(20);
+        }
+    }
+
+    @EventHandler
+    public void onEntityDamage(EntityDamageEvent event) {
+        if (!(event.getEntity() instanceof Player player)) return;
+        BadApple plugin = BadApple.getPlugin(BadApple.class);
+        if (!isLobbyMode(plugin)) return;
+        event.setCancelled(true);
+        if (event.getCause() == EntityDamageEvent.DamageCause.VOID || player.getLocation().getY() < 0.0) {
+            player.teleport(SpawnCommand.getSpawnLocation(plugin, player.getWorld()));
+        }
+    }
+
+    @EventHandler
+    public void onWeatherChange(WeatherChangeEvent event) {
+        BadApple plugin = BadApple.getPlugin(BadApple.class);
+        if (isLobbyMode(plugin) && event.toWeatherState()) {
+            event.setCancelled(true);
+        }
     }
 
     private boolean sendConnect(BadApple plugin, Player player, String serverName) {
@@ -261,7 +425,6 @@ public class PlayerJoinListener implements Listener {
             player.sendPluginMessage(plugin, "BungeeCord", b.toByteArray());
             return true;
         } catch (Exception e) {
-            // fail silently, caller will fallback to /server command
             return false;
         }
     }

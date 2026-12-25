@@ -18,20 +18,26 @@ import org.bukkit.inventory.InventoryHolder;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class ChunkMenuCommand implements CommandExecutor, Listener, TabCompleter {
     private static final String TITLE = "§8Chunk Pre-Generation";
+    private static final Map<UUID, Integer> PENDING_RADIUS = new ConcurrentHashMap<>();
+
     private final BadApple plugin;
     private final ChunkPreGenerationManager manager;
-    private final Map<UUID, Integer> pendingRadius = new HashMap<>();
 
     public ChunkMenuCommand(BadApple plugin, ChunkPreGenerationManager manager) {
         this.plugin = plugin;
         this.manager = manager;
+    }
+
+    public static boolean hasPendingInput(Player player) {
+        return player != null && PENDING_RADIUS.containsKey(player.getUniqueId());
     }
 
     @Override
@@ -45,7 +51,7 @@ public final class ChunkMenuCommand implements CommandExecutor, Listener, TabCom
             return true;
         }
         if (args.length > 0) {
-            switch (args[0].toLowerCase()) {
+            switch (args[0].toLowerCase(Locale.ROOT)) {
                 case "status" -> player.sendMessage(statusLine());
                 case "pause" -> { manager.pause(); player.sendMessage("§eChunk pre-generation paused."); }
                 case "resume" -> { manager.resume(); player.sendMessage("§aChunk pre-generation resumed."); }
@@ -59,47 +65,74 @@ public final class ChunkMenuCommand implements CommandExecutor, Listener, TabCom
     }
 
     public void openMenu(Player player) {
-        Inventory inventory = Bukkit.createInventory(new ChunkMenuHolder(), 54, TITLE);
-        GuiItemFactory.fillWithGlass(inventory, Material.GRAY_STAINED_GLASS_PANE);
+        int currentRadius = manager.getRadius() > 0
+                ? manager.getRadius()
+                : plugin.getConfig().getInt("pregeneration.default-radius", 8);
 
-        inventory.setItem(10, GuiItemFactory.createItem(Material.COMPASS, "§bSet Radius",
-                List.of("§7Current radius: §f" + manager.getRadius(), "§eClick, then enter a radius in chat.")));
-        inventory.setItem(12, GuiItemFactory.createItem(Material.EMERALD, "§aStart from My Chunk",
-                List.of("§7World: §f" + player.getWorld().getName(), "§7Radius: §f" + manager.getRadius(), "§7Uses 1-based chunk radius.")));
-        inventory.setItem(14, GuiItemFactory.createItem(manager.isRunning() ? Material.LIME_DYE : Material.GRAY_DYE,
-                manager.isRunning() ? "§aPause" : "§eResume", manager.isRunning()
-                        ? List.of("§7Pause the active pre-generation task.")
-                        : List.of("§7Resume the saved pre-generation task.")));
-        inventory.setItem(16, GuiItemFactory.createItem(Material.BARRIER, "§cCancel Task", Collections.singletonList("§7Stop and clear the current task.")));
+        Inventory inventory = Bukkit.createInventory(new ChunkMenuHolder(), 27, TITLE);
+        GuiItemFactory.fillBorder(inventory, Material.GRAY_STAINED_GLASS_PANE);
+
+        inventory.setItem(4, GuiItemFactory.createItem(Material.PAPER, "§bTask Status", statusLore()));
+
+        inventory.setItem(10, GuiItemFactory.createItem(Material.RED_DYE, "§c-8 Radius",
+                List.of("§7Current: §f" + currentRadius, "§eClick to decrease.")));
+        inventory.setItem(11, GuiItemFactory.createItem(Material.COMPASS, "§bSet Custom Radius",
+                List.of("§7Current: §f" + currentRadius, "§eClick to type any radius.")));
+        inventory.setItem(12, GuiItemFactory.createItem(Material.LIME_DYE, "§a+8 Radius",
+                List.of("§7Current: §f" + currentRadius, "§eClick to increase.")));
+
+        inventory.setItem(13, GuiItemFactory.createItem(Material.EMERALD, "§aStart Spiral Here",
+                List.of("§7World: §f" + player.getWorld().getName(),
+                        "§7Radius: §f" + currentRadius + " chunks",
+                        "§7Async + TPS-throttled", "§eClick to start.")));
+
+        inventory.setItem(14, GuiItemFactory.createItem(manager.isRunning() ? Material.ORANGE_DYE : Material.LIME_WOOL,
+                manager.isRunning() ? "§ePause" : "§aResume",
+                Collections.singletonList(manager.isRunning() ? "§7Pause active task." : "§7Resume saved task.")));
+
+        boolean viewingBar = manager.isViewingBossBar(player);
+        inventory.setItem(15, GuiItemFactory.createItem(viewingBar ? Material.EXPERIENCE_BOTTLE : Material.GLASS_BOTTLE,
+                viewingBar ? "§dBossBar: §aON" : "§dBossBar: §cOFF",
+                Collections.singletonList("§eClick to toggle live progress bar.")));
 
         boolean keepLoaded = manager.isKeepLoaded();
-        inventory.setItem(29, GuiItemFactory.createItem(keepLoaded ? Material.MAGMA_CREAM : Material.BUCKET,
-                keepLoaded ? "§6Keep Chunks Loaded" : "§9Unload Generated Chunks",
-                List.of("§7Current mode:", keepLoaded ? "§fKeep loaded in server memory" : "§fUnload after processing and use normal storage caching",
-                        "§eClick to toggle.")));
+        inventory.setItem(16, GuiItemFactory.createItem(keepLoaded ? Material.MAGMA_CREAM : Material.BUCKET,
+                keepLoaded ? "§6Keep Loaded: §aON" : "§9Keep Loaded: §cOFF",
+                List.of("§7Mode: §f" + (keepLoaded ? "Stay in memory" : "Unload after saving"), "§eClick to toggle.")));
 
-        inventory.setItem(31, GuiItemFactory.createItem(Material.PAPER, "§bTask Status",
-                statusLore()));
+        inventory.setItem(21, GuiItemFactory.createItem(Material.TNT, "§cCancel Task",
+                Collections.singletonList("§7Stop and clear the current task.")));
+        inventory.setItem(22, GuiItemFactory.createCloseButton());
+        inventory.setItem(23, GuiItemFactory.createItem(Material.CLOCK, "§bRefresh",
+                Collections.singletonList("§eClick to refresh stats.")));
 
-        inventory.setItem(49, GuiItemFactory.createItem(Material.ARROW, "§9Close", Collections.singletonList("§7Close the menu.")));
+        GuiItemFactory.fillWithGlass(inventory, Material.BLACK_STAINED_GLASS_PANE);
         player.openInventory(inventory);
     }
 
     private String statusLine() {
         if (!manager.hasTask()) return "§7No chunk pre-generation task is active.";
-        return "§7" + manager.getWorldName() + " §f" + manager.getProgress() + "/" + manager.getTotal()
-                + " (§b" + String.format(java.util.Locale.US, "%.2f", manager.getPercentComplete()) + "%§f)"
-                + (manager.isRunning() ? " §aRunning" : manager.isPaused() ? " §ePaused" : "");
+        return String.format(Locale.US, "§7%s §f%d/%d (§b%.2f%%§f, %.1f/s, ETA %s) %s",
+                manager.getWorldName(), manager.getProgress(), manager.getTotal(),
+                manager.getPercentComplete(), manager.getChunksPerSecond(), manager.getEtaFormatted(),
+                manager.isThrottled() ? "§c[Throttled]" : manager.isRunning() ? "§aRunning" : "§ePaused");
     }
 
     private List<String> statusLore() {
-        if (!manager.hasTask()) return List.of("§7No active pre-generation task.");
+        double[] tps = Bukkit.getTPS();
+        String tpsStr = String.format(Locale.US, "%.1f", tps.length > 0 ? tps[0] : 20.0);
+        if (!manager.hasTask()) {
+            return List.of("§7No active task.", "§7Server TPS: §a" + tpsStr);
+        }
         List<String> lore = new ArrayList<>();
         lore.add("§7World: §f" + manager.getWorldName());
-        lore.add("§7Center: §f" + manager.getCenterX() + " / " + manager.getCenterZ());
+        lore.add("§7Center: §f" + manager.getCenterX() + ", " + manager.getCenterZ() + " §7(Spiral)");
         lore.add("§7Radius: §f" + manager.getRadius());
-        lore.add("§7Progress: §f" + manager.getProgress() + " / " + manager.getTotal());
-        lore.add("§7Completion: §f" + String.format(java.util.Locale.US, "%.2f", manager.getPercentComplete()) + "%");
+        lore.add(String.format(Locale.US, "§7Progress: §f%d / %d (§b%.2f%%§f)",
+                manager.getProgress(), manager.getTotal(), manager.getPercentComplete()));
+        lore.add(String.format(Locale.US, "§7Speed: §f%.1f chunks/s §7| ETA: §f%s",
+                manager.getChunksPerSecond(), manager.getEtaFormatted()));
+        lore.add("§7Server TPS: §f" + tpsStr + (manager.isThrottled() ? " §c(Throttled)" : ""));
         lore.add(manager.isRunning() ? "§aRunning" : manager.isPaused() ? "§ePaused" : "§7Idle");
         return lore;
     }
@@ -107,23 +140,19 @@ public final class ChunkMenuCommand implements CommandExecutor, Listener, TabCom
     @EventHandler
     public void onChat(AsyncPlayerChatEvent event) {
         Player player = event.getPlayer();
-        if (!pendingRadius.containsKey(player.getUniqueId())) return;
+        if (!PENDING_RADIUS.containsKey(player.getUniqueId())) return;
         event.setCancelled(true);
-        pendingRadius.remove(player.getUniqueId());
+        PENDING_RADIUS.remove(player.getUniqueId());
 
         try {
             int radius = Integer.parseInt(event.getMessage().trim());
             int max = plugin.getConfig().getInt("pregeneration.max-radius", 2048);
-            if (radius < 1) {
-                player.sendMessage("§cRadius must be at least 1.");
-                return;
-            }
-            if (radius > max) {
-                player.sendMessage("§cMaximum radius is " + max + ".");
+            if (radius < 1 || radius > max) {
+                player.sendMessage("§cRadius must be between 1 and " + max + ".");
                 return;
             }
             manager.setRadius(radius);
-            player.sendMessage("§aChunk radius set to " + radius + ".");
+            player.sendMessage("§aChunk radius set to §f" + radius + "§a.");
             Bukkit.getScheduler().runTask(plugin, () -> openMenu(player));
         } catch (NumberFormatException exception) {
             player.sendMessage("§cEnter a whole number for the chunk radius.");
@@ -133,32 +162,42 @@ public final class ChunkMenuCommand implements CommandExecutor, Listener, TabCom
     @EventHandler
     public void onInventoryClick(InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
-        if (!(event.getInventory().getHolder() instanceof ChunkMenuHolder)) return;
+        Inventory top = event.getView().getTopInventory();
+        if (!(top.getHolder() instanceof ChunkMenuHolder)) return;
         event.setCancelled(true);
-        if (event.getCurrentItem() == null || !event.getCurrentItem().hasItemMeta()) return;
+        if (event.getClickedInventory() != top) return;
 
-        String name = event.getCurrentItem().getItemMeta().getDisplayName();
-        switch (name) {
-            case "§bSet Radius" -> {
-                pendingRadius.put(player.getUniqueId(), manager.getRadius());
+        int max = plugin.getConfig().getInt("pregeneration.max-radius", 2048);
+        int current = manager.getRadius() > 0 ? manager.getRadius() : plugin.getConfig().getInt("pregeneration.default-radius", 8);
+
+        switch (event.getSlot()) {
+            case 10 -> { manager.setRadius(Math.max(1, current - 8)); openMenu(player); }
+            case 11 -> {
+                PENDING_RADIUS.put(player.getUniqueId(), current);
                 player.closeInventory();
-                player.sendMessage("§eType the chunk radius in chat. Use 1 for a 3x3 chunk area.");
+                player.sendMessage("§eType the chunk radius in chat (1 - " + max + ").");
             }
-            case "§aStart from My Chunk" -> {
-                int radius = manager.getRadius();
-                if (radius < 1) radius = plugin.getConfig().getInt("pregeneration.default-radius", 8);
-                manager.start(player.getWorld(), player.getLocation().getBlockX() >> 4, player.getLocation().getBlockZ() >> 4, radius);
-                player.sendMessage("§aChunk pre-generation started.");
+            case 12 -> { manager.setRadius(Math.min(max, current + 8)); openMenu(player); }
+            case 13 -> {
+                manager.start(player.getWorld(), player.getLocation().getBlockX() >> 4, player.getLocation().getBlockZ() >> 4, current);
+                player.sendMessage("§aAsync spiral chunk pre-generation started.");
                 openMenu(player);
             }
-            case "§aPause" -> { manager.pause(); player.sendMessage("§eChunk pre-generation paused."); openMenu(player); }
-            case "§eResume" -> { manager.resume(); player.sendMessage("§aChunk pre-generation resumed."); openMenu(player); }
-            case "§cCancel Task" -> { manager.cancel(); player.sendMessage("§cChunk pre-generation cancelled."); openMenu(player); }
-            case "§6Keep Chunks Loaded", "§9Unload Generated Chunks" -> {
-                manager.setKeepLoaded(!manager.isKeepLoaded());
+            case 14 -> {
+                if (manager.isRunning()) {
+                    manager.pause();
+                    player.sendMessage("§eChunk pre-generation paused.");
+                } else {
+                    manager.resume();
+                    player.sendMessage("§aChunk pre-generation resumed.");
+                }
                 openMenu(player);
             }
-            case "§9Close" -> player.closeInventory();
+            case 15 -> { manager.toggleBossBar(player); openMenu(player); }
+            case 16 -> { manager.setKeepLoaded(!manager.isKeepLoaded()); openMenu(player); }
+            case 21 -> { manager.cancel(); player.sendMessage("§cChunk pre-generation cancelled."); openMenu(player); }
+            case 22 -> player.closeInventory();
+            case 23 -> openMenu(player);
             default -> { }
         }
     }

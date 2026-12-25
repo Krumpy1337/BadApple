@@ -1,31 +1,50 @@
 package com.krumpy1337.badapple.Local.Management;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonSyntaxException;
 import com.krumpy1337.badapple.BadApple;
+import com.krumpy1337.badapple.Global.ChatListener;
+import com.krumpy1337.badapple.Local.Commands.BroadcastCommand;
 import com.krumpy1337.badapple.Local.Permissions.GroupConfig;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
+import com.krumpy1337.badapple.Local.Permissions.PermissionManager;
+import com.krumpy1337.badapple.Local.Permissions.VanishManager;
+import com.krumpy1337.badapple.Local.PreGeneration.ChunkPreGenerationManager;
+import com.krumpy1337.badapple.Local.Storage.SqlStorage;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import org.bukkit.BanList;
 import org.bukkit.Bukkit;
-import org.bukkit.entity.Player;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Player;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Date;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -33,19 +52,35 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.logging.Level;
 
-/** Authenticated, plugin-scoped HTTP API. Place it behind a TLS reverse proxy for remote access. */
+/** Authenticated, plugin-scoped HTTP API (v1). Place behind a TLS reverse proxy for remote access. */
 public final class ServerApi {
     private static final int MAX_BODY_BYTES = 16 * 1024;
+    private static final Gson GSON = new GsonBuilder().serializeNulls().create();
+
     private final BadApple plugin;
-    private final GroupManager groups = new GroupManager();
+    private final GroupManager groups;
+    private final ChunkPreGenerationManager pregen;
+    private final SqlStorage sqlStorage;
     private final File keyFile;
     private final SecureRandom random = new SecureRandom();
     private HttpServer server;
     private ExecutorService executor;
     private volatile byte[] keyHash;
+    private volatile long keyFileLastModified = 0L;
 
     public ServerApi(BadApple plugin) {
+        this(plugin, new GroupManager(), null, null);
+    }
+
+    public ServerApi(BadApple plugin, GroupManager groups, ChunkPreGenerationManager pregen) {
+        this(plugin, groups, pregen, null);
+    }
+
+    public ServerApi(BadApple plugin, GroupManager groups, ChunkPreGenerationManager pregen, SqlStorage sqlStorage) {
         this.plugin = plugin;
+        this.groups = groups != null ? groups : new GroupManager();
+        this.pregen = pregen;
+        this.sqlStorage = sqlStorage;
         this.keyFile = new File(plugin.getDataFolder(), "api-key.yml");
         loadKey();
     }
@@ -79,10 +114,12 @@ public final class ServerApi {
             throw new IllegalStateException("Could not remove the stored API key.", exception);
         }
         keyHash = null;
+        keyFileLastModified = 0L;
         return true;
     }
 
     public boolean hasKey() {
+        reloadKeyFileIfChanged();
         return keyHash != null;
     }
 
@@ -106,14 +143,14 @@ public final class ServerApi {
         try {
             server = HttpServer.create(new InetSocketAddress(bindAddress, port), 0);
             server.createContext("/v1/", this::handleRequest);
-            executor = Executors.newFixedThreadPool(2, runnable -> {
+            executor = Executors.newFixedThreadPool(4, runnable -> {
                 Thread thread = new Thread(runnable, "BadApple-API");
                 thread.setDaemon(true);
                 return thread;
             });
             server.setExecutor(executor);
             server.start();
-            plugin.getLogger().info("Server API listening on " + getAddress());
+            plugin.getLogger().info("Server API v1 listening on " + getAddress());
         } catch (IOException exception) {
             plugin.getLogger().log(Level.SEVERE,
                     "Could not start the BadApple API on " + getAddress()
@@ -136,39 +173,86 @@ public final class ServerApi {
     private void handleRequest(HttpExchange exchange) throws IOException {
         try {
             exchange.getResponseHeaders().set("Cache-Control", "no-store");
+            applyCorsHeaders(exchange);
+
+            String method = exchange.getRequestMethod().toUpperCase(Locale.ROOT);
+            String path = normalizePath(exchange.getRequestURI().getPath());
+
+            if ("OPTIONS".equals(method)) {
+                exchange.sendResponseHeaders(204, -1);
+                return;
+            }
+
+            if ("GET".equals(method) && "/v1/health".equals(path)) {
+                sendJson(exchange, 200, mapOf(
+                        "ok", true,
+                        "status", "ok",
+                        "plugin", "BadApple",
+                        "apiVersion", "v1"
+                ));
+                return;
+            }
+
             if (!authenticate(exchange)) {
                 sendJson(exchange, 401, mapOf("error", "unauthorized"));
                 return;
             }
 
-            String path = exchange.getRequestURI().getPath();
-            String method = exchange.getRequestMethod();
-            if ("GET".equals(method) && "/v1/server".equals(path)) {
-                sendJson(exchange, 200, runSync(this::serverInfo));
-            } else if ("GET".equals(method) && "/v1/players".equals(path)) {
-                sendJson(exchange, 200, runSync(this::playerInfo));
-            } else if ("GET".equals(method) && "/v1/groups".equals(path)) {
-                sendJson(exchange, 200, runSync(this::groupInfo));
-            } else if ("GET".equals(method) && "/v1/tracks".equals(path)) {
-                sendJson(exchange, 200, runSync(this::trackInfo));
+            if ("GET".equals(method)) {
+                switch (path) {
+                    case "/v1/server" -> sendJson(exchange, 200, runSync(this::serverInfo));
+                    case "/v1/players" -> sendJson(exchange, 200, runSync(this::playerInfo));
+                    case "/v1/groups" -> sendJson(exchange, 200, runSync(this::groupInfo));
+                    case "/v1/tracks" -> sendJson(exchange, 200, runSync(this::trackInfo));
+                    case "/v1/pregeneration" -> sendJson(exchange, 200, runSync(this::pregenInfo));
+                    case "/v1/punishments" -> sendJson(exchange, 200, runSync(this::punishmentInfo));
+                    case "/v1/economy" -> sendJson(exchange, 200, economyInfo());
+                    default -> sendJson(exchange, 404, mapOf("error", "not_found"));
+                }
             } else if ("POST".equals(method)) {
-                Map<String, Object> input = parseJsonMap(readBody(exchange));
+                JsonObject input = parseJsonObject(readBody(exchange));
                 Object result = runSync(() -> mutate(path, input));
                 sendJson(exchange, 200, mapOf("success", true, "result", result));
             } else {
-                sendJson(exchange, 404, mapOf("error", "not_found"));
+                sendJson(exchange, 405, mapOf("error", "method_not_allowed"));
             }
         } catch (IllegalArgumentException exception) {
             sendJson(exchange, 400, mapOf("error", exception.getMessage()));
+        } catch (IllegalStateException exception) {
+            if ("server_busy".equals(exception.getMessage())) {
+                sendJson(exchange, 503, mapOf("error", "server_busy"));
+            } else {
+                sendJson(exchange, 500, mapOf("error", exception.getMessage()));
+            }
         } catch (Exception exception) {
             plugin.getLogger().log(Level.WARNING, "BadApple API request failed.", exception);
-            if (exchange.getResponseCode() == -1) sendJson(exchange, 500, mapOf("error", "request_failed"));
+            if (exchange.getResponseCode() == -1) {
+                sendJson(exchange, 500, mapOf("error", "request_failed"));
+            }
         } finally {
             exchange.close();
         }
     }
 
+    private void applyCorsHeaders(HttpExchange exchange) {
+        String origin = exchange.getRequestHeaders().getFirst("Origin");
+        if (origin == null || origin.isBlank()) return;
+        List<String> allowed = plugin.getConfig().getStringList("api.allowed-origins");
+        if (allowed.contains("*") || allowed.contains(origin)) {
+            exchange.getResponseHeaders().set("Access-Control-Allow-Origin", origin);
+            exchange.getResponseHeaders().set("Vary", "Origin");
+            exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Authorization, Content-Type");
+            exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        }
+    }
+
+    private String normalizePath(String rawPath) {
+        if (rawPath == null || rawPath.isEmpty()) return "/";
+        return rawPath.length() > 1 && rawPath.endsWith("/") ? rawPath.substring(0, rawPath.length() - 1) : rawPath;
+    }
+
     private boolean authenticate(HttpExchange exchange) {
+        reloadKeyFileIfChanged();
         if (keyHash == null) return false;
         String header = exchange.getRequestHeaders().getFirst("Authorization");
         if (header == null || !header.startsWith("Bearer ")) return false;
@@ -177,12 +261,34 @@ public final class ServerApi {
     }
 
     private Map<String, Object> serverInfo() {
+        double[] tps = Bukkit.getTPS();
         Map<String, Object> info = new LinkedHashMap<>();
         info.put("name", plugin.getServer().getName());
         info.put("version", Bukkit.getVersion());
         info.put("onlinePlayers", Bukkit.getOnlinePlayers().size());
         info.put("maxPlayers", Bukkit.getMaxPlayers());
+        info.put("tps", tps.length > 0 ? Math.round(tps[0] * 100.0) / 100.0 : 20.0);
         info.put("uptimeMillis", System.currentTimeMillis() - plugin.getServerStartedAt());
+        info.put("proxyType", plugin.isVelocityProxy() ? "velocity" : "none");
+        info.put("serverName", plugin.getConfig().getString("server.name", ""));
+        info.put("serverMode", plugin.getConfig().getString("server.mode", "smp"));
+        info.put("maintenance", plugin.getConfig().getBoolean("maintenance.enabled", false));
+        info.put("crossServerChat", plugin.getConfig().getBoolean("chat.cross-server", false));
+        info.put("chatMuted", plugin.getConfig().getBoolean("chat.muted", false));
+        info.put("chatSlowmodeSeconds", plugin.getConfig().getInt("chat.slowmode-seconds", 0));
+        info.put("networkOnlinePlayers", BadApple.getNetworkOnlinePlayers());
+        long now = System.currentTimeMillis();
+        List<Map<String, Object>> servers = new ArrayList<>();
+        for (var st : BadApple.getAllServerStatuses()) {
+            servers.add(mapOf(
+                    "name", st.serverName(),
+                    "mode", st.serverMode(),
+                    "onlinePlayers", st.onlinePlayers(),
+                    "maxPlayers", st.maxPlayers(),
+                    "tps", st.tps(),
+                    "online", (now - st.updatedAt()) <= 20_000L));
+        }
+        info.put("servers", servers);
         info.put("memory", mapOf(
                 "usedBytes", Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory(),
                 "maxBytes", Runtime.getRuntime().maxMemory()));
@@ -192,11 +298,18 @@ public final class ServerApi {
     private List<Map<String, Object>> playerInfo() {
         List<Map<String, Object>> result = new ArrayList<>();
         for (Player player : Bukkit.getOnlinePlayers()) {
-            result.add(mapOf(
-                    "name", player.getName(),
-                    "uuid", player.getUniqueId().toString(),
-                    "world", player.getWorld().getName(),
-                    "group", groups.getGroup(player)));
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("name", player.getName());
+            row.put("uuid", player.getUniqueId().toString());
+            row.put("world", player.getWorld().getName());
+            row.put("group", groups.getGroup(player));
+            row.put("prefix", GroupConfig.getGroupPrefix(groups.getGroup(player)));
+            row.put("suffix", groups.getUserSuffix(player));
+            row.put("coins", groups.getCoins(player));
+            row.put("vanished", VanishManager.isVanished(player));
+            row.put("muted", groups.isMuted(player) || player.hasMetadata("muted"));
+            row.put("ping", player.getPing());
+            result.add(row);
         }
         return result;
     }
@@ -204,13 +317,15 @@ public final class ServerApi {
     private List<Map<String, Object>> groupInfo() {
         List<Map<String, Object>> result = new ArrayList<>();
         for (String name : groups.getGroups()) {
-            result.add(mapOf(
-                    "name", name,
-                    "prefix", GroupConfig.getGroupPrefix(name),
-                    "parent", groups.getParentGroup(name),
-                    "weight", groups.getGroupWeight(name),
-                    "permissions", GroupConfig.getPermissions(name),
-                    "track", groups.getTrackForGroup(name)));
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("name", name);
+            row.put("prefix", GroupConfig.getGroupPrefix(name));
+            row.put("parent", groups.getParentGroup(name));
+            row.put("weight", groups.getGroupWeight(name));
+            row.put("permissions", GroupConfig.getPermissions(name));
+            row.put("cosmetics", GroupConfig.getCosmetics(name));
+            row.put("track", groups.getTrackForGroup(name));
+            result.add(row);
         }
         return result;
     }
@@ -223,57 +338,387 @@ public final class ServerApi {
         return result;
     }
 
-    private Object mutate(String path, Map<String, Object> input) {
+    private Map<String, Object> pregenInfo() {
+        if (pregen == null || !pregen.hasTask()) {
+            return mapOf("active", false, "running", false, "paused", false);
+        }
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("active", true);
+        info.put("running", pregen.isRunning());
+        info.put("paused", pregen.isPaused());
+        info.put("world", pregen.getWorldName());
+        info.put("centerX", pregen.getCenterX());
+        info.put("centerZ", pregen.getCenterZ());
+        info.put("radius", pregen.getRadius());
+        info.put("progress", pregen.getProgress());
+        info.put("total", pregen.getTotal());
+        info.put("percent", Math.round(pregen.getPercentComplete() * 100.0) / 100.0);
+        info.put("keepLoaded", pregen.isKeepLoaded());
+        return info;
+    }
+
+    private List<Map<String, Object>> punishmentInfo() {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (var p : groups.getRecentPunishments(50)) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", p.id());
+            row.put("targetUuid", p.targetUuid());
+            row.put("targetName", p.targetName());
+            row.put("actorName", p.actorName());
+            row.put("action", p.action());
+            row.put("reason", p.reason());
+            row.put("expiresAt", p.expiresAt());
+            row.put("createdAt", p.createdAt());
+            row.put("active", p.active());
+            result.add(row);
+        }
+        return result;
+    }
+
+    private Map<String, Object> economyInfo() {
+        List<Map<String, Object>> top = new ArrayList<>();
+        if (sqlStorage != null && sqlStorage.isEnabled()) {
+            for (var entry : sqlStorage.getTopBalances(15)) {
+                top.add(mapOf(
+                        "uuid", entry.uuid().toString(),
+                        "name", entry.name(),
+                        "coins", entry.coins()));
+            }
+        }
+        return mapOf("top", top);
+    }
+
+    private Object mutate(String path, JsonObject input) {
         return switch (path) {
             case "/v1/groups/create" -> {
-                String name = required(input, "name");
+                String name = requiredString(input, "name");
+                if (groups.groupExists(name)) throw new IllegalArgumentException("group_already_exists");
                 groups.createGroup(name);
                 audit("created group " + name);
                 yield mapOf("group", name);
             }
             case "/v1/groups/delete" -> {
-                String name = required(input, "name");
+                String name = requiredExistingGroup(input, "name");
                 groups.deleteGroup(name);
+                groups.refreshOnlineMembers();
                 audit("deleted group " + name);
                 yield mapOf("group", name);
             }
             case "/v1/groups/prefix" -> {
-                String name = required(input, "name");
-                String prefix = required(input, "prefix");
+                String name = requiredExistingGroup(input, "name");
+                String prefix = requiredString(input, "prefix");
                 groups.setGroupPrefix(name, prefix);
+                groups.TabManager();
                 audit("updated prefix for group " + name);
-                yield mapOf("group", name);
+                yield mapOf("group", name, "prefix", prefix);
+            }
+            case "/v1/groups/weight" -> {
+                String name = requiredExistingGroup(input, "name");
+                int weight = requiredInt(input, "weight");
+                groups.setGroupWeight(name, weight);
+                groups.TabManager();
+                audit("updated weight for group " + name + " to " + weight);
+                yield mapOf("group", name, "weight", Math.max(1, weight));
+            }
+            case "/v1/groups/parent" -> {
+                String name = requiredExistingGroup(input, "name");
+                String parent = optionalString(input, "parent");
+                if (!parent.isEmpty() && !groups.groupExists(parent)) {
+                    throw new IllegalArgumentException("parent_group_not_found");
+                }
+                groups.setParentGroup(name, parent);
+                groups.refreshOnlineMembers();
+                audit("updated parent for group " + name + " to " + (parent.isEmpty() ? "none" : parent));
+                yield mapOf("group", name, "parent", parent);
+            }
+            case "/v1/groups/permissions" -> {
+                String name = requiredExistingGroup(input, "name");
+                String action = requiredString(input, "action").toLowerCase(Locale.ROOT);
+                String permission = requiredString(input, "permission");
+                switch (action) {
+                    case "add" -> groups.addPermission(name, permission);
+                    case "remove" -> groups.removePermission(name, permission);
+                    default -> throw new IllegalArgumentException("invalid_action");
+                }
+                groups.refreshOnlineMembers();
+                audit(action + " permission " + permission + " on group " + name);
+                yield mapOf("group", name, "action", action, "permission", permission);
             }
             case "/v1/players/group" -> {
-                String playerName = required(input, "player");
-                String groupName = required(input, "group");
-                Player player = Bukkit.getPlayerExact(playerName);
-                if (player == null) throw new IllegalArgumentException("player_not_online");
-                if (!groups.groupExists(groupName)) throw new IllegalArgumentException("group_not_found");
-                groups.setGroup(player, groupName);
-                audit("assigned group " + groupName + " to " + playerName);
-                yield mapOf("player", playerName, "group", groupName);
+                String playerName = requiredString(input, "player");
+                String groupName = requiredExistingGroup(input, "group");
+                String resolvedGroup = GroupConfig.resolveGroupName(groupName);
+                Player online = Bukkit.getPlayerExact(playerName);
+                if (online != null) {
+                    groups.setGroup(online, resolvedGroup);
+                    PermissionManager.applyGroupPermissions(online);
+                    groups.TabManager();
+                } else {
+                    OfflinePlayer offline = Bukkit.getOfflinePlayerIfCached(playerName);
+                    if (offline == null) throw new IllegalArgumentException("player_not_found");
+                    groups.setGroupByUuid(offline.getUniqueId(), resolvedGroup, offline.getName());
+                }
+                audit("assigned group " + resolvedGroup + " to " + playerName);
+                yield mapOf("player", playerName, "group", resolvedGroup);
             }
             case "/v1/players/promote", "/v1/players/demote" -> {
-                String playerName = required(input, "player");
-                String track = required(input, "track");
+                String playerName = requiredString(input, "player");
+                String track = requiredString(input, "track");
                 Player player = Bukkit.getPlayerExact(playerName);
                 if (player == null) throw new IllegalArgumentException("player_not_online");
                 if ("/v1/players/promote".equals(path)) groups.promotePlayer(player, track);
                 else groups.demotePlayer(player, track);
                 audit((path.endsWith("promote") ? "promoted " : "demoted ") + playerName + " on " + track);
-                yield mapOf("player", playerName, "track", track);
+                yield mapOf("player", playerName, "track", track, "group", groups.getGroup(player));
+            }
+            case "/v1/players/mute" -> {
+                String playerName = requiredString(input, "player");
+                boolean muted = requiredBoolean(input, "muted");
+                String reason = optionalString(input, "reason");
+                long durationSeconds = optionalLong(input, "durationSeconds", 0L);
+                long durationMs = durationSeconds > 0 ? durationSeconds * 1000L : 0L;
+                long expiresAt = (muted && durationMs > 0) ? System.currentTimeMillis() + durationMs : 0L;
+                Player online = Bukkit.getPlayerExact(playerName);
+                if (online != null) {
+                    if (muted) groups.mutePlayer(online, "API", reason.isEmpty() ? "Muted via API" : reason, durationMs);
+                    else groups.unmutePlayer(online, "API");
+                    online.sendMessage(muted
+                            ? "§cYou have been muted by an administrator."
+                            : "§aYou have been unmuted.");
+                } else {
+                    OfflinePlayer offline = Bukkit.getOfflinePlayerIfCached(playerName);
+                    if (offline == null) throw new IllegalArgumentException("player_not_found");
+                    groups.setMutedByUuid(offline.getUniqueId(), muted, expiresAt, offline.getName());
+                    groups.recordPunishment(offline.getUniqueId(), offline.getName(), "API",
+                            muted ? "MUTE" : "UNMUTE", reason, expiresAt);
+                }
+                audit((muted ? "muted " : "unmuted ") + playerName);
+                yield mapOf("player", playerName, "muted", muted, "expiresAt", expiresAt);
+            }
+            case "/v1/players/kick" -> {
+                String playerName = requiredString(input, "player");
+                String reason = optionalString(input, "reason");
+                Player online = Bukkit.getPlayerExact(playerName);
+                if (online == null) throw new IllegalArgumentException("player_not_online");
+                online.kickPlayer(reason.isEmpty() ? "§cKicked by an administrator." : reason);
+                audit("kicked " + playerName);
+                yield mapOf("player", playerName);
+            }
+            case "/v1/players/coins" -> {
+                String playerName = requiredString(input, "player");
+                String action = requiredString(input, "action").toLowerCase(Locale.ROOT);
+                int amount = requiredInt(input, "amount");
+                Player online = Bukkit.getPlayerExact(playerName);
+                int updatedCoins;
+                if (online != null) {
+                    switch (action) {
+                        case "set" -> groups.setCoins(online, amount);
+                        case "add" -> groups.addCoins(online, amount);
+                        default -> throw new IllegalArgumentException("invalid_action");
+                    }
+                    groups.TabManager();
+                    updatedCoins = groups.getCoins(online);
+                } else if (sqlStorage != null && sqlStorage.isEnabled()) {
+                    var stored = sqlStorage.findPlayerByName(playerName);
+                    if (stored == null) throw new IllegalArgumentException("player_not_found");
+                    updatedCoins = switch (action) {
+                        case "set" -> Math.max(0, amount);
+                        case "add" -> Math.max(0, stored.coins() + amount);
+                        default -> throw new IllegalArgumentException("invalid_action");
+                    };
+                    groups.setCoinsByUuid(stored.uuid(), updatedCoins, stored.name());
+                } else {
+                    throw new IllegalArgumentException("player_not_online");
+                }
+                audit(action + " coins (" + amount + ") for " + playerName);
+                yield mapOf("player", playerName, "coins", updatedCoins);
+            }
+            case "/v1/players/ban" -> {
+                String playerName = requiredString(input, "player");
+                String reason = optionalString(input, "reason");
+                long durationSeconds = optionalLong(input, "durationSeconds", 0L);
+                long expiresAt = durationSeconds > 0L ? System.currentTimeMillis() + (durationSeconds * 1000L) : 0L;
+                Date expiresDate = expiresAt > 0L ? new Date(expiresAt) : null;
+                String finalReason = reason.isEmpty() ? "Banned via API" : reason;
+
+                Player online = Bukkit.getPlayerExact(playerName);
+                UUID uuid;
+                String resolvedName = playerName;
+                if (online != null) {
+                    uuid = online.getUniqueId();
+                    resolvedName = online.getName();
+                } else if (sqlStorage != null && sqlStorage.isEnabled() && sqlStorage.findPlayerByName(playerName) != null) {
+                    var stored = sqlStorage.findPlayerByName(playerName);
+                    uuid = stored.uuid();
+                    resolvedName = stored.name();
+                } else {
+                    OfflinePlayer offline = Bukkit.getOfflinePlayerIfCached(playerName);
+                    if (offline != null) {
+                        uuid = offline.getUniqueId();
+                        if (offline.getName() != null) resolvedName = offline.getName();
+                    } else {
+                        uuid = UUID.nameUUIDFromBytes(("OfflinePlayer:" + playerName).getBytes(StandardCharsets.UTF_8));
+                    }
+                }
+
+                Bukkit.getBanList(BanList.Type.NAME).addBan(resolvedName, "§c" + finalReason, expiresDate, "API");
+                groups.recordPunishment(uuid, resolvedName, "API", "BAN", finalReason, expiresAt);
+                if (online != null) {
+                    online.kickPlayer("§cBanned: §f" + finalReason);
+                }
+                audit("banned " + resolvedName);
+                yield mapOf("player", resolvedName, "expiresAt", expiresAt);
+            }
+            case "/v1/players/unban" -> {
+                String playerName = requiredString(input, "player");
+                var banList = Bukkit.getBanList(BanList.Type.NAME);
+                if (banList.isBanned(playerName)) {
+                    banList.pardon(playerName);
+                }
+                if (sqlStorage != null && sqlStorage.isEnabled()) {
+                    sqlStorage.expireBanByName(playerName);
+                }
+                audit("unbanned " + playerName);
+                yield mapOf("player", playerName);
+            }
+            case "/v1/server/broadcast" -> {
+                String message = requiredString(input, "message");
+                boolean global = optionalBoolean(input, "global", false);
+                BroadcastCommand.displayBroadcastLocal(message);
+                if (global && sqlStorage != null && sqlStorage.isPostgres()) {
+                    sqlStorage.publishChat(ChatListener.resolveServerLabel(plugin), "broadcast", "",
+                            "API", "API", "", "", "", message);
+                }
+                audit((global ? "global " : "") + "broadcast: " + message);
+                yield mapOf("broadcast", true, "global", global);
+            }
+            case "/v1/server/settings" -> {
+                if (!input.has("maintenance") && !input.has("crossServerChat")
+                        && !input.has("chatMuted") && !input.has("chatSlowmodeSeconds")) {
+                    throw new IllegalArgumentException("invalid_settings");
+                }
+                if (input.has("maintenance") && !input.get("maintenance").isJsonNull()) {
+                    boolean maint = requiredBoolean(input, "maintenance");
+                    plugin.getConfig().set("maintenance.enabled", maint);
+                    if (sqlStorage != null && sqlStorage.isPostgres()) {
+                        sqlStorage.setSetting("maintenance_enabled", String.valueOf(maint));
+                    }
+                }
+                if (input.has("crossServerChat") && !input.get("crossServerChat").isJsonNull()) {
+                    boolean cross = requiredBoolean(input, "crossServerChat");
+                    plugin.getConfig().set("chat.cross-server", cross);
+                    if (sqlStorage != null && sqlStorage.isPostgres()) {
+                        sqlStorage.setSetting("cross_server_chat", String.valueOf(cross));
+                    }
+                }
+                if (input.has("chatMuted") && !input.get("chatMuted").isJsonNull()) {
+                    boolean muted = requiredBoolean(input, "chatMuted");
+                    plugin.getConfig().set("chat.muted", muted);
+                    if (sqlStorage != null && sqlStorage.isPostgres()) {
+                        sqlStorage.setSetting("chat_muted", String.valueOf(muted));
+                    }
+                }
+                if (input.has("chatSlowmodeSeconds") && !input.get("chatSlowmodeSeconds").isJsonNull()) {
+                    int slow = requiredInt(input, "chatSlowmodeSeconds");
+                    if (slow < 0 || slow > 300) {
+                        throw new IllegalArgumentException("invalid_chatSlowmodeSeconds");
+                    }
+                    plugin.getConfig().set("chat.slowmode-seconds", slow);
+                    if (sqlStorage != null && sqlStorage.isPostgres()) {
+                        sqlStorage.setSetting("chat_slowmode_seconds", String.valueOf(slow));
+                    }
+                }
+                plugin.saveConfig();
+                boolean curMaint = plugin.getConfig().getBoolean("maintenance.enabled", false);
+                boolean curCross = plugin.getConfig().getBoolean("chat.cross-server", false);
+                boolean curMuted = plugin.getConfig().getBoolean("chat.muted", false);
+                int curSlow = plugin.getConfig().getInt("chat.slowmode-seconds", 0);
+                audit("updated server settings (maintenance=" + curMaint + ", crossServerChat=" + curCross
+                        + ", chatMuted=" + curMuted + ", chatSlowmodeSeconds=" + curSlow + ")");
+                yield mapOf("maintenance", curMaint, "crossServerChat", curCross,
+                        "chatMuted", curMuted, "chatSlowmodeSeconds", curSlow);
+            }
+            case "/v1/pregeneration" -> {
+                if (pregen == null) throw new IllegalStateException("pregeneration_unavailable");
+                String action = requiredString(input, "action").toLowerCase(Locale.ROOT);
+                switch (action) {
+                    case "pause" -> pregen.pause();
+                    case "resume" -> pregen.resume();
+                    case "cancel" -> pregen.cancel();
+                    default -> throw new IllegalArgumentException("invalid_action");
+                }
+                audit("pregeneration " + action);
+                yield pregenInfo();
             }
             default -> throw new IllegalArgumentException("not_found");
         };
     }
 
-    private String required(Map<String, Object> input, String key) {
-        Object value = input.get(key);
-        if (!(value instanceof String text) || text.isBlank() || text.length() > 128) {
+    private String requiredExistingGroup(JsonObject input, String key) {
+        String name = requiredString(input, key);
+        if (!groups.groupExists(name)) throw new IllegalArgumentException("group_not_found");
+        return name;
+    }
+
+    private String requiredString(JsonObject input, String key) {
+        JsonElement el = input.get(key);
+        if (el == null || !el.isJsonPrimitive() || !el.getAsJsonPrimitive().isString()) {
             throw new IllegalArgumentException("invalid_" + key);
         }
-        return text.trim();
+        String text = el.getAsString().trim();
+        if (text.isEmpty() || text.length() > 128) {
+            throw new IllegalArgumentException("invalid_" + key);
+        }
+        return text;
+    }
+
+    private String optionalString(JsonObject input, String key) {
+        JsonElement el = input.get(key);
+        if (el == null || el.isJsonNull()) return "";
+        if (!el.isJsonPrimitive() || !el.getAsJsonPrimitive().isString()) {
+            throw new IllegalArgumentException("invalid_" + key);
+        }
+        String text = el.getAsString().trim();
+        if (text.length() > 256) throw new IllegalArgumentException("invalid_" + key);
+        return text;
+    }
+
+    private int requiredInt(JsonObject input, String key) {
+        JsonElement el = input.get(key);
+        if (el == null || !el.isJsonPrimitive() || !el.getAsJsonPrimitive().isNumber()) {
+            throw new IllegalArgumentException("invalid_" + key);
+        }
+        try {
+            return el.getAsInt();
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("invalid_" + key);
+        }
+    }
+
+    private boolean requiredBoolean(JsonObject input, String key) {
+        JsonElement el = input.get(key);
+        if (el == null || !el.isJsonPrimitive() || !el.getAsJsonPrimitive().isBoolean()) {
+            throw new IllegalArgumentException("invalid_" + key);
+        }
+        return el.getAsBoolean();
+    }
+
+    private long optionalLong(JsonObject input, String key, long fallback) {
+        JsonElement el = input.get(key);
+        if (el == null || el.isJsonNull()) return fallback;
+        if (!el.isJsonPrimitive() || !el.getAsJsonPrimitive().isNumber()) {
+            throw new IllegalArgumentException("invalid_" + key);
+        }
+        return el.getAsLong();
+    }
+
+    private boolean optionalBoolean(JsonObject input, String key, boolean fallback) {
+        JsonElement el = input.get(key);
+        if (el == null || el.isJsonNull()) return fallback;
+        if (!el.isJsonPrimitive() || !el.getAsJsonPrimitive().isBoolean()) {
+            throw new IllegalArgumentException("invalid_" + key);
+        }
+        return el.getAsBoolean();
     }
 
     private void audit(String action) {
@@ -294,8 +739,19 @@ public final class ServerApi {
         }
     }
 
+    private JsonObject parseJsonObject(String json) {
+        if (json == null || json.isBlank()) throw new IllegalArgumentException("invalid_json");
+        try {
+            JsonElement parsed = JsonParser.parseString(json);
+            if (!parsed.isJsonObject()) throw new IllegalArgumentException("invalid_json");
+            return parsed.getAsJsonObject();
+        } catch (JsonSyntaxException e) {
+            throw new IllegalArgumentException("invalid_json");
+        }
+    }
+
     private void sendJson(HttpExchange exchange, int status, Object payload) throws IOException {
-        byte[] response = toJson(payload).getBytes(StandardCharsets.UTF_8);
+        byte[] response = GSON.toJson(payload).getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
         exchange.sendResponseHeaders(status, response.length);
         exchange.getResponseBody().write(response);
@@ -306,9 +762,31 @@ public final class ServerApi {
         Future<T> future = Bukkit.getScheduler().callSyncMethod(plugin, callable);
         try {
             return future.get(10, TimeUnit.SECONDS);
+        } catch (ExecutionException exception) {
+            Throwable cause = exception.getCause();
+            if (cause instanceof Exception ex) throw ex;
+            if (cause instanceof Error err) throw err;
+            throw exception;
         } catch (TimeoutException exception) {
             future.cancel(false);
             throw new IllegalStateException("server_busy");
+        }
+    }
+
+    private synchronized void reloadKeyFileIfChanged() {
+        if (!keyFile.isFile()) return;
+        long mtime = keyFile.lastModified();
+        if (mtime == keyFileLastModified) return;
+        YamlConfiguration yaml = YamlConfiguration.loadConfiguration(keyFile);
+        String saved = yaml.getString("sha256");
+        if (saved != null) {
+            try {
+                byte[] parsed = HexFormat.of().parseHex(saved.trim());
+                if (parsed.length == 32) {
+                    keyHash = parsed;
+                    keyFileLastModified = mtime;
+                }
+            } catch (IllegalArgumentException ignored) { }
         }
     }
 
@@ -318,10 +796,12 @@ public final class ServerApi {
             String saved = yaml.getString("sha256");
             if (saved != null) {
                 try {
-                    keyHash = java.util.HexFormat.of().parseHex(saved);
+                    keyHash = HexFormat.of().parseHex(saved.trim());
                     if (keyHash.length != 32) {
                         plugin.getLogger().warning("Stored API key hash has an invalid length; ignoring it.");
                         keyHash = null;
+                    } else {
+                        keyFileLastModified = keyFile.lastModified();
                     }
                 } catch (IllegalArgumentException exception) {
                     plugin.getLogger().warning("Stored API key hash is invalid; ignoring it.");
@@ -343,7 +823,7 @@ public final class ServerApi {
 
     private void saveKey(byte[] hash) {
         YamlConfiguration yaml = new YamlConfiguration();
-        yaml.set("sha256", java.util.HexFormat.of().formatHex(hash));
+        yaml.set("sha256", HexFormat.of().formatHex(hash));
         File temporaryFile = new File(keyFile.getParentFile(), keyFile.getName() + ".tmp");
         try {
             if (!plugin.getDataFolder().exists() && !plugin.getDataFolder().mkdirs()) {
@@ -356,6 +836,7 @@ public final class ServerApi {
             } catch (AtomicMoveNotSupportedException exception) {
                 Files.move(temporaryFile.toPath(), keyFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
+            keyFileLastModified = keyFile.exists() ? keyFile.lastModified() : 0L;
         } catch (IOException exception) {
             try {
                 Files.deleteIfExists(temporaryFile.toPath());
@@ -372,83 +853,6 @@ public final class ServerApi {
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 is unavailable.", exception);
         }
-    }
-
-    private Map<String, Object> parseJsonMap(String json) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        String trimmed = json.trim();
-        if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) throw new IllegalArgumentException("invalid_json");
-        String content = trimmed.substring(1, trimmed.length() - 1).trim();
-        if (content.isEmpty()) return result;
-        for (String token : splitTopLevel(content, ',')) {
-            String[] pair = token.split(":", 2);
-            if (pair.length != 2) throw new IllegalArgumentException("invalid_json");
-            result.put(unquote(pair[0].trim()), parseValue(pair[1].trim()));
-        }
-        return result;
-    }
-
-    private Object parseValue(String value) {
-        if (value.startsWith("\"") && value.endsWith("\"")) return unquote(value);
-        if ("true".equalsIgnoreCase(value)) return true;
-        if ("false".equalsIgnoreCase(value)) return false;
-        if ("null".equalsIgnoreCase(value)) return null;
-        return value;
-    }
-
-    private List<String> splitTopLevel(String input, char delimiter) {
-        List<String> tokens = new ArrayList<>();
-        StringBuilder current = new StringBuilder();
-        boolean quoted = false;
-        boolean escaped = false;
-        for (int i = 0; i < input.length(); i++) {
-            char character = input.charAt(i);
-            if (escaped) {
-                current.append(character);
-                escaped = false;
-            } else if (character == '\\') {
-                current.append(character);
-                escaped = true;
-            } else if (character == '"') {
-                current.append(character);
-                quoted = !quoted;
-            } else if (character == delimiter && !quoted) {
-                tokens.add(current.toString());
-                current.setLength(0);
-            } else {
-                current.append(character);
-            }
-        }
-        tokens.add(current.toString());
-        return tokens;
-    }
-
-    private String unquote(String value) {
-        String trimmed = value.trim();
-        if (trimmed.length() < 2 || trimmed.charAt(0) != '"' || trimmed.charAt(trimmed.length() - 1) != '"') {
-            throw new IllegalArgumentException("invalid_json_string");
-        }
-        return trimmed.substring(1, trimmed.length() - 1)
-                .replace("\\\"", "\"").replace("\\n", "\n").replace("\\r", "\r").replace("\\\\", "\\");
-    }
-
-    private String toJson(Object value) {
-        if (value == null || value instanceof Number || value instanceof Boolean) return String.valueOf(value);
-        if (value instanceof String text) {
-            return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"")
-                    .replace("\n", "\\n").replace("\r", "\\r") + "\"";
-        }
-        if (value instanceof Map<?, ?> map) {
-            List<String> fields = new ArrayList<>();
-            map.forEach((key, item) -> fields.add(toJson(String.valueOf(key)) + ":" + toJson(item)));
-            return "{" + String.join(",", fields) + "}";
-        }
-        if (value instanceof Iterable<?> values) {
-            List<String> items = new ArrayList<>();
-            values.forEach(item -> items.add(toJson(item)));
-            return "[" + String.join(",", items) + "]";
-        }
-        return toJson(String.valueOf(value));
     }
 
     private Map<String, Object> mapOf(Object... pairs) {

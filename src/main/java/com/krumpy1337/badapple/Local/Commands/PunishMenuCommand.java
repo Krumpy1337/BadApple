@@ -1,8 +1,11 @@
 package com.krumpy1337.badapple.Local.Commands;
 
-import com.krumpy1337.badapple.BadApple;
+import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
+import com.krumpy1337.badapple.Local.Permissions.GroupManager;
+import com.krumpy1337.badapple.Local.Storage.SqlStorage;
 import org.bukkit.BanList;
 import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -14,239 +17,339 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
-import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.ItemMeta;
-import org.bukkit.inventory.meta.SkullMeta;
-import org.bukkit.metadata.FixedMetadataValue;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Collections;
+import java.util.Date;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 /**
- * Provides punishment GUIs for staff: kick, ban, mute, unmute and quick access to player group tools.
+ * Staff punishment GUI with duration presets, reason presets, and SQL audit history.
  */
 public class PunishMenuCommand implements CommandExecutor, Listener, TabCompleter {
-    private static final String MAIN_TITLE = "§8Punish Menu";
-    private static final String ACTION_TITLE = "§8Punish Actions";
+    private final GroupManager groupManager;
+    private final GroupMenuCommand groupMenuCommand;
+
+    public PunishMenuCommand(GroupManager groupManager, GroupMenuCommand groupMenuCommand) {
+        this.groupManager = groupManager;
+        this.groupMenuCommand = groupMenuCommand;
+    }
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!(sender instanceof Player)) {
+        if (!(sender instanceof Player player)) {
             sender.sendMessage("§cOnly players can use this command.");
             return true;
         }
-
-        Player player = (Player) sender;
         if (!player.isOp() && !player.hasPermission("badapple.punish")) {
             player.sendMessage("§cYou do not have permission to punish players.");
             return true;
         }
-
-        openPlayerMenu(player);
+        if (args.length > 0) {
+            Player target = Bukkit.getPlayerExact(args[0]);
+            if (target == null) {
+                player.sendMessage("§cPlayer not found or not online.");
+                return true;
+            }
+            openActionMenu(player, target.getName());
+            return true;
+        }
+        openPlayerMenu(player, 0);
         return true;
     }
 
     public void openPlayerMenu(Player player) {
-        openPlayerMenu(player, null);
+        openPlayerMenu(player, 0);
     }
 
-    public void openPlayerMenu(Player player, String selectedTarget) {
-        Inventory inventory = Bukkit.createInventory(new PunishMenuHolder(selectedTarget), 54, MAIN_TITLE);
-        fillInventoryWithGlass(inventory);
-        int slot = 0;
+    public void openPlayerMenu(Player player, int page) {
+        List<Player> online = new ArrayList<>(Bukkit.getOnlinePlayers());
+        int perPage = GuiItemFactory.CONTENT_SLOTS_54.length;
+        int totalPages = Math.max(1, (int) Math.ceil((double) online.size() / perPage));
+        int currentPage = Math.max(0, Math.min(page, totalPages - 1));
 
-        for (Player target : Bukkit.getOnlinePlayers()) {
-            if (slot >= 54) {
-                break;
+        Inventory inventory = Bukkit.createInventory(new PunishMenuHolder("PLAYERS", null, null, 0L, currentPage), 54, "§8Punish Menu");
+        GuiItemFactory.fillBorder(inventory, Material.GRAY_STAINED_GLASS_PANE);
+
+        if (online.isEmpty()) {
+            inventory.setItem(22, GuiItemFactory.createItem(Material.BARRIER, "§cNo Players Online",
+                    Collections.singletonList("§7There are no players connected.")));
+        } else {
+            int start = currentPage * perPage;
+            int end = Math.min(online.size(), start + perPage);
+            for (int i = start; i < end; i++) {
+                Player target = online.get(i);
+                boolean muted = groupManager.isMuted(target);
+                inventory.setItem(GuiItemFactory.CONTENT_SLOTS_54[i - start], GuiItemFactory.createPlayerHead(
+                        target.getName(),
+                        "§a" + target.getName(),
+                        List.of(
+                                "§7Group: §f" + groupManager.getGroup(target),
+                                "§7Muted: " + (muted ? "§cYes" : "§aNo"),
+                                "§eClick to open actions."
+                        )));
             }
-
-            List<String> lore = new ArrayList<>();
-            lore.add("§7Click to punish this player");
-            inventory.setItem(slot, createPlayerHead(target.getName(), "§a" + target.getName(), lore));
-            slot++;
         }
 
-        if (slot == 0) {
-            inventory.setItem(22, createItem(Material.BARRIER, "§cNo players online", Arrays.asList("§7There are no players connected.")));
-        }
-
+        if (currentPage > 0) inventory.setItem(45, GuiItemFactory.createItem(Material.ARROW, "§ePrevious Page", Collections.emptyList()));
+        inventory.setItem(49, GuiItemFactory.createCloseButton());
+        if (currentPage + 1 < totalPages) inventory.setItem(53, GuiItemFactory.createItem(Material.ARROW, "§eNext Page", Collections.emptyList()));
+        GuiItemFactory.fillWithGlass(inventory, Material.BLACK_STAINED_GLASS_PANE);
         player.openInventory(inventory);
     }
 
-    private void openActionMenu(Player player, String targetName) {
-        Inventory inventory = Bukkit.createInventory(new PunishMenuHolder(targetName), 27, ACTION_TITLE);
-        fillInventoryWithGlass(inventory);
+    public void openActionMenu(Player player, String targetName) {
+        Player target = Bukkit.getPlayerExact(targetName);
+        boolean muted = target != null && groupManager.isMuted(target);
 
-        inventory.setItem(10, createItem(Material.REDSTONE, "§cKick", Arrays.asList("§7Kick the player from the server.")));
-        inventory.setItem(12, createItem(Material.IRON_AXE, "§4Ban", Arrays.asList("§7Permanently ban the player.")));
-        inventory.setItem(14, createItem(Material.BOOK, "§eMute", Arrays.asList("§7Mute the player from chat.")));
-        inventory.setItem(16, createItem(Material.PAPER, "§aUnmute", Arrays.asList("§7Unmute the player.")));
-        inventory.setItem(18, createItem(Material.NAME_TAG, "§bGroup Settings", Arrays.asList("§7Open this player's group tools.")));
-        inventory.setItem(20, createItem(Material.PLAYER_HEAD, "§aPlayers Menu", Arrays.asList("§7Open the player management menu.")));
-        inventory.setItem(22, createItem(Material.ARROW, "§9Back", Arrays.asList("§7Return to player list.")));
+        Inventory inventory = Bukkit.createInventory(new PunishMenuHolder("ACTION", targetName, null, 0L, 0), 27, "§8Punish: " + targetName);
+        GuiItemFactory.fillBorder(inventory, Material.GRAY_STAINED_GLASS_PANE);
 
-        inventory.setItem(4, createPlayerHead(targetName, "§bTarget", Arrays.asList("§7" + targetName)));
+        inventory.setItem(4, GuiItemFactory.createPlayerHead(targetName, "§b" + targetName,
+                List.of("§7Group: §f" + (target != null ? groupManager.getGroup(target) : "Unknown"),
+                        "§7Muted: " + (muted ? "§cYes" : "§aNo"))));
+
+        inventory.setItem(10, GuiItemFactory.createItem(Material.REDSTONE, "§cKick",
+                Collections.singletonList("§7Kick this player from the server.")));
+        inventory.setItem(11, GuiItemFactory.createItem(Material.IRON_AXE, "§4Ban",
+                Collections.singletonList("§7Choose duration and reason.")));
+        inventory.setItem(13, GuiItemFactory.createItem(muted ? Material.PAPER : Material.BOOK,
+                muted ? "§aUnmute" : "§eMute",
+                Collections.singletonList(muted ? "§7Allow this player to speak again." : "§7Choose duration and reason.")));
+        inventory.setItem(15, GuiItemFactory.createItem(Material.WRITABLE_BOOK, "§dHistory",
+                Collections.singletonList("§7View recent moderation audit log.")));
+        inventory.setItem(16, GuiItemFactory.createItem(Material.NAME_TAG, "§bGroup Settings",
+                Collections.singletonList("§7Open this player's group & rank tools.")));
+
+        inventory.setItem(22, GuiItemFactory.createBackButton("§7Return to player list."));
+        GuiItemFactory.fillWithGlass(inventory, Material.BLACK_STAINED_GLASS_PANE);
         player.openInventory(inventory);
+    }
+
+    private void openDurationMenu(Player player, String targetName, String action) {
+        Inventory inv = Bukkit.createInventory(new PunishMenuHolder("DURATION", targetName, action, 0L, 0), 27,
+                "§8" + action + " Duration: " + targetName);
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        inv.setItem(10, GuiItemFactory.createItem(Material.CLOCK, "§e15 Minutes", Collections.singletonList("§7Temporary " + action.toLowerCase())));
+        inv.setItem(11, GuiItemFactory.createItem(Material.CLOCK, "§e1 Hour", Collections.singletonList("§7Temporary " + action.toLowerCase())));
+        inv.setItem(12, GuiItemFactory.createItem(Material.CLOCK, "§61 Day", Collections.singletonList("§7Temporary " + action.toLowerCase())));
+        inv.setItem(14, GuiItemFactory.createItem(Material.CLOCK, "§c7 Days", Collections.singletonList("§7Temporary " + action.toLowerCase())));
+        inv.setItem(16, GuiItemFactory.createItem(Material.BEDROCK, "§4Permanent", Collections.singletonList("§cNo expiration")));
+        inv.setItem(22, GuiItemFactory.createBackButton("§7Return to player actions."));
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
+    }
+
+    private void openReasonMenu(Player player, String targetName, String action, long durationMs) {
+        Inventory inv = Bukkit.createInventory(new PunishMenuHolder("REASON", targetName, action, durationMs, 0), 27,
+                "§8" + action + " Reason: " + targetName);
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        inv.setItem(10, GuiItemFactory.createItem(Material.PAPER, "§eSpam", Collections.singletonList("§7Chat flooding or advertising")));
+        inv.setItem(11, GuiItemFactory.createItem(Material.PAPER, "§eToxicity", Collections.singletonList("§7Harassment or abuse")));
+        inv.setItem(13, GuiItemFactory.createItem(Material.TNT, "§cGriefing", Collections.singletonList("§7Destroying player builds")));
+        inv.setItem(15, GuiItemFactory.createItem(Material.DIAMOND_SWORD, "§4Cheating", Collections.singletonList("§7Unfair client modifications")));
+        inv.setItem(16, GuiItemFactory.createItem(Material.BARRIER, "§cRule Violation", Collections.singletonList("§7General server rule violation")));
+        inv.setItem(22, GuiItemFactory.createBackButton("§7Return to duration picker."));
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
+    }
+
+    private void openHistoryMenu(Player player, String targetName) {
+        Player target = Bukkit.getPlayerExact(targetName);
+        Inventory inv = Bukkit.createInventory(new PunishMenuHolder("HISTORY", targetName, null, 0L, 0), 54,
+                "§8History: " + targetName);
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        List<SqlStorage.PunishmentRecord> records = target != null
+                ? groupManager.getPlayerPunishments(target.getUniqueId(), 28)
+                : Collections.emptyList();
+
+        if (records.isEmpty()) {
+            inv.setItem(22, GuiItemFactory.createItem(Material.PAPER, "§7No Recorded History",
+                    Collections.singletonList("§7No punishments logged in SQL storage.")));
+        } else {
+            SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm");
+            int max = Math.min(records.size(), GuiItemFactory.CONTENT_SLOTS_54.length);
+            for (int i = 0; i < max; i++) {
+                var rec = records.get(i);
+                String exp = rec.expiresAt() <= 0 ? "Permanent" : fmt.format(new Date(rec.expiresAt()));
+                inv.setItem(GuiItemFactory.CONTENT_SLOTS_54[i], GuiItemFactory.createItem(
+                        "BAN".equals(rec.action()) ? Material.IRON_AXE : Material.BOOK,
+                        "§e" + rec.action() + " §7(#" + rec.id() + ")",
+                        List.of(
+                                "§7By: §f" + rec.actorName(),
+                                "§7Reason: §f" + (rec.reason().isEmpty() ? "None" : rec.reason()),
+                                "§7When: §f" + fmt.format(new Date(rec.createdAt())),
+                                "§7Expires: §f" + exp
+                        )));
+            }
+        }
+
+        inv.setItem(49, GuiItemFactory.createBackButton("§7Return to " + targetName + "."));
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
     }
 
     @EventHandler
     public void onInventoryClick(InventoryClickEvent event) {
-        if (!(event.getWhoClicked() instanceof Player)) {
-            return;
-        }
-
-        if (!(event.getInventory().getHolder() instanceof PunishMenuHolder)) {
-            return;
-        }
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        Inventory top = event.getView().getTopInventory();
+        if (!(top.getHolder() instanceof PunishMenuHolder holder)) return;
 
         event.setCancelled(true);
+        if (event.getClickedInventory() != top) return;
 
-        Player player = (Player) event.getWhoClicked();
         ItemStack current = event.getCurrentItem();
-        if (current == null || current.getType() == Material.AIR) {
-            return;
-        }
+        if (current == null || current.getType() == Material.AIR || !current.hasItemMeta()) return;
 
-        PunishMenuHolder holder = (PunishMenuHolder) event.getInventory().getHolder();
-        String targetName = holder.getTargetName();
-
-        String title = event.getView().getTitle();
-        String displayName = current.getItemMeta() != null ? current.getItemMeta().getDisplayName() : "";
-
-        if (title.equals(MAIN_TITLE)) {
-            if (displayName.startsWith("§a")) {
-                String selected = displayName.replace("§a", "");
-                Player target = Bukkit.getPlayerExact(selected);
-                if (target != null) {
-                    openActionMenu(player, selected);
+        int slot = event.getSlot();
+        switch (holder.mode) {
+            case "PLAYERS" -> {
+                if (slot == 49) player.closeInventory();
+                else if (slot == 45 && holder.page > 0) openPlayerMenu(player, holder.page - 1);
+                else if (slot == 53) openPlayerMenu(player, holder.page + 1);
+                else if (current.getType() == Material.PLAYER_HEAD) {
+                    String selected = ChatColor.stripColor(current.getItemMeta().getDisplayName());
+                    if (Bukkit.getPlayerExact(selected) != null) openActionMenu(player, selected);
+                    else {
+                        player.sendMessage("§cPlayer is no longer online.");
+                        openPlayerMenu(player, holder.page);
+                    }
                 }
             }
+            case "ACTION" -> {
+                String targetName = holder.targetName;
+                if (slot == 22) { openPlayerMenu(player, 0); return; }
+                if (slot == 16) { groupMenuCommand.openPlayerActionMenu(player, targetName); return; }
+                if (slot == 15) { openHistoryMenu(player, targetName); return; }
+                if (targetName == null || targetName.isEmpty()) return;
+
+                Player target = Bukkit.getPlayerExact(targetName);
+                if (target == null) {
+                    player.sendMessage("§cPlayer is no longer online.");
+                    openPlayerMenu(player, 0);
+                    return;
+                }
+                switch (slot) {
+                    case 10 -> {
+                        target.kickPlayer("§cYou were kicked by §e" + player.getName());
+                        groupManager.recordPunishment(target.getUniqueId(), target.getName(), player.getName(),
+                                "KICK", "Kicked by staff", 0L);
+                        player.sendMessage("§aKicked §f" + target.getName() + "§a.");
+                        openPlayerMenu(player, 0);
+                    }
+                    case 11 -> openDurationMenu(player, targetName, "BAN");
+                    case 13 -> {
+                        if (groupManager.isMuted(target)) {
+                            groupManager.unmutePlayer(target, player.getName());
+                            target.sendMessage("§aYou have been unmuted by §e" + player.getName() + "§a.");
+                            player.sendMessage("§aUnmuted §f" + target.getName() + "§a.");
+                            openActionMenu(player, targetName);
+                        } else {
+                            openDurationMenu(player, targetName, "MUTE");
+                        }
+                    }
+                    default -> { }
+                }
+            }
+            case "DURATION" -> {
+                if (slot == 22) { openActionMenu(player, holder.targetName); return; }
+                long durationMs = switch (slot) {
+                    case 10 -> TimeUnit.MINUTES.toMillis(15);
+                    case 11 -> TimeUnit.HOURS.toMillis(1);
+                    case 12 -> TimeUnit.DAYS.toMillis(1);
+                    case 14 -> TimeUnit.DAYS.toMillis(7);
+                    case 16 -> 0L;
+                    default -> -1L;
+                };
+                if (durationMs >= 0L) openReasonMenu(player, holder.targetName, holder.action, durationMs);
+            }
+            case "REASON" -> {
+                if (slot == 22) { openDurationMenu(player, holder.targetName, holder.action); return; }
+                String reason = switch (slot) {
+                    case 10 -> "Spam";
+                    case 11 -> "Toxicity";
+                    case 13 -> "Griefing";
+                    case 15 -> "Cheating";
+                    case 16 -> "Rule Violation";
+                    default -> "";
+                };
+                if (reason.isEmpty()) return;
+                executePunishment(player, holder.targetName, holder.action, holder.durationMs, reason);
+            }
+            case "HISTORY" -> {
+                if (slot == 49) openActionMenu(player, holder.targetName);
+            }
+            default -> { }
+        }
+    }
+
+    private void executePunishment(Player staff, String targetName, String action, long durationMs, String reason) {
+        Player target = Bukkit.getPlayerExact(targetName);
+        if (target == null) {
+            staff.sendMessage("§cPlayer is no longer online.");
+            openPlayerMenu(staff, 0);
             return;
         }
-
-        if (title.equals(ACTION_TITLE)) {
-            if (displayName.contains("Back")) {
-                openPlayerMenu(player);
-                return;
-            }
-
-            if (displayName.contains("Group Settings")) {
-                new GroupMenuCommand().openPlayerActionMenu(player, targetName);
-                return;
-            }
-
-            if (displayName.contains("Players Menu")) {
-                new GroupMenuCommand().openPlayerManagementMenu(player);
-                return;
-            }
-
-            if (targetName == null || targetName.isEmpty()) {
-                return;
-            }
-
-            Player target = Bukkit.getPlayerExact(targetName);
-            if (target == null) {
-                player.sendMessage("§cPlayer is no longer online.");
-                openPlayerMenu(player);
-                return;
-            }
-
-            if (displayName.contains("Kick")) {
-                target.kickPlayer("§cYou were kicked by §e" + player.getName());
-                player.sendMessage("§aKicked " + target.getName() + ".");
-                return;
-            }
-
-            if (displayName.contains("Ban")) {
-                Bukkit.getBanList(BanList.Type.NAME).addBan(target.getName(), "§cBanned by " + player.getName(), null, player.getName());
-                target.kickPlayer("§cYou were banned by §e" + player.getName());
-                player.sendMessage("§aBanned " + target.getName() + ".");
-                return;
-            }
-
-            if (displayName.contains("Mute")) {
-                target.setMetadata("muted", new FixedMetadataValue(BadApple.getPlugin(BadApple.class), true));
-                target.sendMessage("§cYou have been muted by §e" + player.getName() + "§c.");
-                player.sendMessage("§aMuted " + target.getName() + ".");
-                return;
-            }
-
-            if (displayName.contains("Unmute")) {
-                target.removeMetadata("muted", BadApple.getPlugin(BadApple.class));
-                target.sendMessage("§aYou have been unmuted by §e" + player.getName() + "§a.");
-                player.sendMessage("§aUnmuted " + target.getName() + ".");
-                return;
-            }
+        String durLabel = durationMs <= 0 ? "Permanent" : formatDuration(durationMs);
+        if ("BAN".equals(action)) {
+            Date expires = durationMs > 0 ? new Date(System.currentTimeMillis() + durationMs) : null;
+            Bukkit.getBanList(BanList.Type.NAME).addBan(target.getName(),
+                    "§c" + reason + " §7(" + durLabel + ")", expires, staff.getName());
+            groupManager.recordPunishment(target.getUniqueId(), target.getName(), staff.getName(),
+                    "BAN", reason, expires != null ? expires.getTime() : 0L);
+            target.kickPlayer("§cBanned (" + durLabel + "): §f" + reason + "\n§7By: §e" + staff.getName());
+            staff.sendMessage("§aBanned §f" + target.getName() + " §7(" + durLabel + " - " + reason + ").");
+            openPlayerMenu(staff, 0);
+        } else if ("MUTE".equals(action)) {
+            groupManager.mutePlayer(target, staff.getName(), reason, durationMs);
+            target.sendMessage("§cYou have been muted (" + durLabel + ") by §e" + staff.getName() + "§c: §f" + reason);
+            staff.sendMessage("§eMuted §f" + target.getName() + " §7(" + durLabel + " - " + reason + ").");
+            openActionMenu(staff, targetName);
         }
     }
 
-    private void fillInventoryWithGlass(Inventory inventory) {
-        for (int i = 0; i < inventory.getSize(); i++) {
-            if (inventory.getItem(i) == null) {
-                inventory.setItem(i, createGlassPane());
-            }
-        }
-    }
-
-    private ItemStack createGlassPane() {
-        ItemStack item = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
-        ItemMeta meta = item.getItemMeta();
-        if (meta != null) {
-            meta.setDisplayName(" ");
-            item.setItemMeta(meta);
-        }
-        return item;
-    }
-
-    private ItemStack createItem(Material material, String title, List<String> lore) {
-        ItemStack item = new ItemStack(material);
-        ItemMeta meta = item.getItemMeta();
-        if (meta == null) {
-            return item;
-        }
-        meta.setDisplayName(title);
-        meta.setLore(lore);
-        meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
-        item.setItemMeta(meta);
-        return item;
-    }
-
-    private ItemStack createPlayerHead(String ownerName, String title, List<String> lore) {
-        ItemStack item = new ItemStack(Material.PLAYER_HEAD);
-        ItemMeta meta = item.getItemMeta();
-        if (meta instanceof SkullMeta) {
-            SkullMeta skullMeta = (SkullMeta) meta;
-            skullMeta.setOwningPlayer(Bukkit.getOfflinePlayer(ownerName));
-            skullMeta.setDisplayName(title);
-            skullMeta.setLore(lore);
-            skullMeta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
-            item.setItemMeta(skullMeta);
-            return item;
-        }
-        return createItem(Material.PLAYER_HEAD, title, lore);
+    private String formatDuration(long ms) {
+        long mins = TimeUnit.MILLISECONDS.toMinutes(ms);
+        if (mins < 60) return mins + "m";
+        long hours = TimeUnit.MILLISECONDS.toHours(ms);
+        if (hours < 24) return hours + "h";
+        return TimeUnit.MILLISECONDS.toDays(ms) + "d";
     }
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        return new ArrayList<>();
+        if (args.length == 1) {
+            List<String> matches = new ArrayList<>();
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                if (p.getName().toLowerCase().startsWith(args[0].toLowerCase())) matches.add(p.getName());
+            }
+            return matches;
+        }
+        return Collections.emptyList();
     }
 
-    private static class PunishMenuHolder implements InventoryHolder {
+    private static final class PunishMenuHolder implements InventoryHolder {
+        private final String mode;
         private final String targetName;
+        private final String action;
+        private final long durationMs;
+        private final int page;
 
-        public PunishMenuHolder(String targetName) {
+        private PunishMenuHolder(String mode, String targetName, String action, long durationMs, int page) {
+            this.mode = mode;
             this.targetName = targetName;
-        }
-
-        public String getTargetName() {
-            return targetName;
+            this.action = action;
+            this.durationMs = durationMs;
+            this.page = page;
         }
 
         @Override
-        public Inventory getInventory() {
-            return null;
-        }
+        public Inventory getInventory() { return null; }
     }
 }

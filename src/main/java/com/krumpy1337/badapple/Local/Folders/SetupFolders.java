@@ -1,6 +1,7 @@
 package com.krumpy1337.badapple.Local.Folders;
 
 import com.krumpy1337.badapple.BadApple;
+import com.krumpy1337.badapple.Local.Permissions.GroupConfig;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
@@ -84,14 +85,14 @@ public final class SetupFolders {
         cosmetics.put("Diamond", Arrays.asList("trail: ember_run", "particle: spark_burst", "trail: mist_vapor", "particle: ring_of_fate", "trail: gold_dust", "particle: coin_burst", "trail: emerald_swirl", "particle: emerald_bloom", "trail: arc_prism", "particle: crystal_bloom", "wing: diamond_wings"));
 
         String[][] defaults = {
-            {"Admin", "&7[&4&lADMIN&r&7] &r", "Mod", "essentials.ban,essentials.kick", "10"},
-            {"Mod", "&7[&6&lMOD&r&7] &r", "Diamond", "essentials.mute,essentials.kick", "20"},
-            {"Developer", "&7[&d&lDEV&r&7] &r", "Admin", "*", "1"},
-            {"Copper", "&8[&6Copper&8] &r", "", "", "100"},
-            {"Iron", "&8[&7Iron&8] &r", "Copper", "", "200"},
-            {"Gold", "&8[&eGold&8] &r", "Iron", "", "300"},
-            {"Emerald", "&8[&aEmerald&8] &r", "Gold", "", "400"},
-            {"Diamond", "&8[&bDiamond&8] &r", "Emerald", "badapple.nickname", "500"}
+            {"Admin", "&7[&4&lADMIN&r&7] &r", "Mod", "10"},
+            {"Mod", "&7[&6&lMOD&r&7] &r", "Diamond", "20"},
+            {"Developer", "&7[&d&lDEV&r&7] &r", "Admin", "1"},
+            {"Copper", "&8[&6Copper&8] &r", "", "500"},
+            {"Iron", "&8[&7Iron&8] &r", "Copper", "400"},
+            {"Gold", "&8[&eGold&8] &r", "Iron", "300"},
+            {"Emerald", "&8[&aEmerald&8] &r", "Gold", "200"},
+            {"Diamond", "&8[&bDiamond&8] &r", "Emerald", "100"}
         };
 
         for (String[] group : defaults) {
@@ -100,8 +101,8 @@ public final class SetupFolders {
             YamlConfiguration yaml = new YamlConfiguration();
             yaml.set("prefix", group[1]);
             yaml.set("inherits", group[2]);
-            yaml.set("weight", Integer.parseInt(group[4]));
-            yaml.set("permissions", parsePermissions(group[3]));
+            yaml.set("weight", Integer.parseInt(group[3]));
+            yaml.set("permissions", new java.util.ArrayList<>(GroupConfig.DEFAULT_GROUP_PERMISSIONS.getOrDefault(group[0], Collections.emptyList())));
             yaml.set("cosmetics", cosmetics.getOrDefault(group[0], Collections.emptyList()));
             save(yaml, file, "default group " + group[0]);
         }

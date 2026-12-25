@@ -1,73 +1,23 @@
 # Features
 
-This page summarizes the major features added to BadApple.
+## 1. Visual Admin & Management GUIs
+- **`/admin` Server Portal:** One-click toggles for Maintenance Mode, PvP, Whitelist, Difficulty, Day/Night/Weather, Global Cosmetics, Join/Quit Announcements, Server Mode (`Lobby`, `SMP`, `Creative`, `Minigame`), Cross-Server Chat, Cross-Version Bridges, and Config Reload.
+- **`/chatmenu` Chat Manager & Styling:** Global chat lock/mute, chat clear, slowmode (`0–300s`), anti-spam flood/duplicate guard, interactive **Blocked Words Filter** sub-menu, `@mentions` chime toggle, custom server-tag/separator/name/message colors, join/quit templates, safe player color/gradient parsing (`badapple.chat.color`), and 4 one-click style presets with live preview.
+- **`/plugins` Modrinth Manager:** Search and browse Modrinth plugins directly in game, install or update jars, edit `config.yml` values live, and safely remove jars.
+- **`/admin` → Cross-Version & Bridges:** 1-click Modrinth installer/updater for **ViaVersion**, **ViaBackwards**, **ViaRewind**, and **Geyser-Spigot**.
+- **`/dev` Developer Console:** Inspect HikariCP/SQLite/PostgreSQL pool status and row counts, JVM heap usage, loaded worlds, and HTTP API key/bind diagnostics.
 
-## Permissions system
+## 2. Ranks, Permissions, & Tracks
+- YAML, SQLite, or PostgreSQL (HikariCP) backend with automatic sync across Velocity-linked backends.
+- Weight-sorted tab list, recursive inheritance, per-player suffixes, and `/group` / `/groupmenu` management.
+- Optional soft-hooks for **Vault** and **PlaceholderAPI** — never required.
 
-BadApple stores groups in YAML and supports:
+## 3. Velocity Network & Lobby Mode
+- **Live `/compass` Server Selector:** Configured dynamically under `server-selector` in `config.yml`, enriched with `badapple_servers` PostgreSQL heartbeats showing **Online/Offline**, player counts, and **TPS**.
+- **Lobby Mode:** Automatically puts players in Adventure mode, gives the Lobby hotbar (**Cosmetics**, **Server Selector**, **Preferences**), enables persistent double-jump, and honors player visibility and Speed II preferences (`/prefs`).
+- **Cross-Server Relay:** Global chat (`chat.cross-server`), `/sc` staff chat, `/msg`/`/r` private messages, `/broadcast`, and network-wide bans enforced at `AsyncPlayerPreLoginEvent`.
 
-- permission creation and deletion
-- group prefix configuration
-- weight sorting
-- inheritance chains
-- player assignment and removal
-- runtime permission application
-
-## Group management
-
-Admins can manage groups through:
-
-- raw chat commands via `/group`
-- menu-based management via `/groupmenu`
-- YAML-based default files in `plugins/BadApple/groups/`
-
-## Rank tracks
-
-The plugin includes track logic for rank moves and progression structures. Default track files are generated automatically so staff can tailor them without modifying the Java source.
-
-## Tab list and chat
-
-BadApple includes staff-aware rank styling for:
-
-- tab list ordering
-- prefix and suffix display
-- chat formatting
-- rank metadata and hover information
-
-## Cosmetics
-
-Players can unlock and toggle:
-
-- particle trails
-- cosmetic particles
-- wings
-- rank-based staff visual unlocks
-
-## Teleport and vanish
-
-Built-in support includes:
-
-- staff-only teleport menu
-- player teleport request flow
-- /tpa, /tpaccept, /tpdeny flow
-- vanish behavior that enters spectator mode and hides the user from other players
-
-## Website API
-
-The authenticated plugin API exposes server status, online players, groups, and tracks, with scoped group and player-rank management actions. Generate or revoke its bearer key in game with `/api`. The key hash is stored by the plugin; the raw key is shown once.
-
-The API binds to localhost by default. Remote website access should go through a TLS reverse proxy, and the website backend should keep the key encrypted server-side. The API does not expose arbitrary console command execution.
-
-## Player utilities
-
-BadApple includes a full set of player/squad utility tools such as:
-
-- nicknames
-- fly toggles
-- gamemode changes
-- broadcast announcements
-- punishment actions
-
-## Why this approach
-
-The project prefers user-editable YAML and runtime group application over hardcoded rules. This allows a server to adjust rank behavior without recompiling or changing Java logic for each change.
+## 4. Economy, Cosmetics, & Pre-Generation
+- **Economy:** `/bal`, `/pay`, `/baltop`, plus coin rewards and `/cosmetics` shop unlocks (particle trails, wings).
+- **Staff Utilities:** `/profile <player>` (or staff click on player names in chat), `/punishmenu`, `/unban`, `/vanish`, persistent `/fly`, `/gamemode`, `/nickname`, `/tp`, `/tpa`, `/tpaccept`, `/tpdeny`, `/spawn`, `/setspawn`, `/ping`, and categorized `/help`.
+- **Async Chunk Pre-Generation (`/chunkmenu`):** Persistent spiral pre-generator with TPS throttling (`min-tps`), pause/resume/cancel, and memory-retention controls.

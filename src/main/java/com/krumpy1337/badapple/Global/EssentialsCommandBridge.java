@@ -1,21 +1,21 @@
 package com.krumpy1337.badapple.Global;
 
 import com.krumpy1337.badapple.Local.Commands.GroupMenuCommand;
+import com.krumpy1337.badapple.Local.Commands.PluginsMenuCommand;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
-import net.md_5.bungee.api.chat.ClickEvent;
-import net.md_5.bungee.api.chat.HoverEvent;
-import net.md_5.bungee.api.chat.TextComponent;
-import net.md_5.bungee.api.chat.hover.content.Text;
+import com.krumpy1337.badapple.Local.PreGeneration.ChunkMenuCommand;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 
 /**
- * Intercepts common private-message commands (msg/tell/m/pm) and routes them through BadApple's chat formatter
- * so prefixes/suffixes are preserved and Essentials-style messages still appear consistent.
+ * Intercepts private-message commands and formats them with Paper Adventure Components.
  */
 public class EssentialsCommandBridge implements Listener {
     private final GroupManager groupManager = new GroupManager();
@@ -25,80 +25,78 @@ public class EssentialsCommandBridge implements Listener {
         String msg = event.getMessage();
         Player sender = event.getPlayer();
 
-        if (GroupMenuCommand.hasPendingInput(sender)) {
-            return; // let other logic handle pending input
+        if (GroupMenuCommand.hasPendingInput(sender)
+                || ChunkMenuCommand.hasPendingInput(sender)
+                || PluginsMenuCommand.hasPendingInput(sender)) {
+            return;
         }
 
         String lower = msg.toLowerCase();
-        String[] aliases = new String[]{"/msg ", "/tell ", "/m ", "/pm ", "/whisper ", "/w "};
-        String used = null;
+        String[] aliases = {"/msg ", "/tell ", "/m ", "/pm ", "/whisper ", "/w "};
+        boolean matched = false;
         for (String a : aliases) {
             if (lower.startsWith(a)) {
-                used = a.trim();
+                matched = true;
                 break;
             }
         }
-        if (used == null) return;
+        if (!matched) return;
 
-        // parse: /msg <target> <message...>
         String[] parts = msg.split(" ", 3);
         if (parts.length < 3) {
-            sender.sendMessage("§cUsage: /msg <player> <message>");
+            sender.sendMessage(Component.text("Usage: /msg <player> <message>", NamedTextColor.RED));
             event.setCancelled(true);
             return;
         }
 
-        String targetName = parts[1];
-        String message = parts[2];
-        Player target = Bukkit.getPlayerExact(targetName);
+        Player target = Bukkit.getPlayerExact(parts[1]);
         if (target == null) {
-            sender.sendMessage("§cPlayer is not online.");
+            sender.sendMessage(Component.text("Player is not online.", NamedTextColor.RED));
             event.setCancelled(true);
             return;
         }
 
-        // Respect mute
-        if (sender.hasMetadata("muted")) {
-            sender.sendMessage("§cYou are muted and cannot message others.");
+        if (groupManager.isMuted(sender) || sender.hasMetadata("muted")) {
+            sender.sendMessage(Component.text("You are muted and cannot message others.", NamedTextColor.RED));
             event.setCancelled(true);
             return;
         }
 
-        // Build formatted components using BadApple's prefix/suffix logic
+        if (!groupManager.isPrivateMessagesEnabled(target) && !groupManager.isStaff(sender)) {
+            sender.sendMessage(Component.text(target.getName() + " has private messages disabled.", NamedTextColor.RED));
+            event.setCancelled(true);
+            return;
+        }
+
         String groupName = groupManager.getGroup(sender);
         String rankName = (groupName == null || groupName.isEmpty()) ? "Player" : groupName;
-        String roleName = "";
-        switch (rankName.toLowerCase()) {
-            case "admin": roleName = "Administrator"; break;
-            case "mod": roleName = "Moderator"; break;
-            case "developer":
-            case "dev": roleName = "Developer"; break;
-            default: roleName = rankName;
-        }
+        String roleName = switch (rankName.toLowerCase()) {
+            case "admin" -> "Administrator";
+            case "mod" -> "Moderator";
+            case "developer", "dev" -> "Developer";
+            default -> rankName;
+        };
 
         String prefixText = groupManager.groupPrefix(groupName);
         String suffixText = groupManager.getUserSuffix(sender);
-        String formattedSuffix = suffixText == null || suffixText.trim().isEmpty() ? "" : ChatColor.translateAlternateColorCodes('&', suffixText.trim());
-        String displayName = sender.getName() + (formattedSuffix.isEmpty() ? "" : " " + formattedSuffix);
+        Component prefixComp = prefixText.isEmpty() ? Component.empty() : TextUtil.parse(prefixText)
+                .hoverEvent(HoverEvent.showText(Component.text("Rank: " + rankName + "\nRole: " + roleName)));
 
-        TextComponent rankComponent = new TextComponent(prefixText.isEmpty() ? "" : ColorUtil.FormatMessage(prefixText));
-        rankComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(
-                "Rank: " + rankName + "\nRole: " + roleName
-        )));
+        Component nameComp = Component.text(sender.getName());
+        if (suffixText != null && !suffixText.trim().isEmpty()) {
+            nameComp = nameComp.append(Component.space()).append(TextUtil.parse(suffixText.trim()));
+        }
+        nameComp = nameComp
+                .hoverEvent(HoverEvent.showText(Component.text("Rank: " + rankName + "\nRole: " + roleName + "\nClick to message @" + sender.getName())))
+                .clickEvent(ClickEvent.suggestCommand("/msg " + sender.getName() + " "));
 
-        TextComponent nameComponent = new TextComponent(displayName);
-        nameComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(
-                "Rank: " + rankName + "\nRole: " + roleName + "\nClick to message @" + sender.getName()
-        )));
-        nameComponent.setClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/msg " + sender.getName() + " "));
+        Component messageComp = Component.text(parts[2], NamedTextColor.WHITE);
+        target.sendMessage(prefixComp.append(nameComp).append(Component.text(" >> ", NamedTextColor.GREEN)).append(messageComp));
+        sender.sendMessage(Component.text("To ", NamedTextColor.GRAY)
+                .append(Component.text(target.getName(), NamedTextColor.WHITE))
+                .append(Component.text(": ", NamedTextColor.GRAY))
+                .append(messageComp));
 
-        TextComponent arrow = new TextComponent(ChatColor.translateAlternateColorCodes('&', " §a>> "));
-        TextComponent messageComponent = new TextComponent(message);
-
-        // Send to recipient and sender (private)
-        target.spigot().sendMessage(rankComponent, nameComponent, arrow, messageComponent);
-        sender.spigot().sendMessage(new TextComponent("§7To §f" + target.getName() + "§7: "), messageComponent);
-
-        event.setCancelled(true); // prevent Essentials or default handlers from also sending
+        event.setCancelled(true);
     }
 }

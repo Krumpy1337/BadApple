@@ -1,88 +1,74 @@
 # Configuration
 
-BadApple stores its runtime data in YAML to make rank and permission management easy for server owners.
-
-## Default file locations
-
-After the first server startup, the plugin creates the following structure:
-
+## Folder Layout
 ```text
-plugins/
-└── BadApple/
-    ├── config.yml
-    ├── groups/
-    │   ├── Copper.yml
-    │   ├── Iron.yml
-    │   ├── Gold.yml
-    │   ├── Diamond.yml
-    │   └── Dev.yml
-    ├── tracks/
-    │   ├── staff.yml
-    │   └── users.yml
-    ├── players/
-    ├── config/
-    └── ...
+plugins/BadApple/
+├── config.yml
+├── api-key.yml
+├── badapple.db        # When storage.type = sqlite
+├── pregeneration.yml
+├── groups/            # Copper.yml, Iron.yml, Gold.yml, Emerald.yml, Diamond.yml, Mod.yml, Admin.yml, Developer.yml
+├── tracks/            # users.yml, staff.yml
+├── players/
+└── config/
 ```
 
-## Groups
-
-Each file in `plugins/BadApple/groups/` represents one rank. Group definitions typically include:
-
-- name
-- prefix
-- weight
-- inheritance
-- permissions
-- cosmetic unlock data
-
-Example structure:
-
+## Storage Backends (`yaml` | `sqlite` | `postgres`)
 ```yaml
-name: Dev
-prefix: "&b[DEV]"
-weight: 10
-inherit: [Gold, Diamond]
-permissions:
-  - badapple.group
-  - badapple.tp
-  - badapple.vanish
+storage:
+  type: "sqlite" # yaml | sqlite | postgres
+  sqlite:
+    file: "badapple.db"
+  postgres:
+    host: "127.0.0.1"
+    port: 5432
+    database: "badapple"
+    username: "badapple"
+    password: ""
+    ssl: false
+  sync-interval-seconds: 10
 ```
+Use `postgres` across Velocity-linked backends to sync groups, tracks, coins, bans/punishments, runtime settings, cross-server chat, and live `/compass` heartbeats.
 
-## Tracks
-
-Track files live in `plugins/BadApple/tracks/` and define progression logic. These can be used to represent rank ladders or staff paths.
-
-## Player data
-
-Each player gets a YAML file under `plugins/BadApple/players/` used for:
-
-- current group
-- suffix data
-- custom permissions
-- cosmetic selection
-- nickname data
-
-## API connection
-
-The API listener defaults to `127.0.0.1:8787` and should remain behind an HTTPS reverse proxy. Set `api.public-url` to the external HTTPS base URL provided by that proxy, without a trailing slash:
-
+## Chat Management & Styling (`/chatmenu`)
 ```yaml
-api:
-  bind-address: "127.0.0.1"
-  port: 8787
-  public-url: "https://mc-api.example.com"
+chat:
+  cross-server: false
+  muted: false
+  slowmode-seconds: 0
+  anti-spam: true
+  mentions: true
+  show-nicknames: true
+  allow-player-colors: false
+  server-tag-format: "&8[&b{server}&8] "
+  separator: " &a>> "
+  name-color: "&f"
+  message-color: "&f"
+  blocked-words: []
 ```
 
-Running `/api` as an operator displays clickable-to-copy API key and URL values. The health endpoint is `<api.public-url>/v1/server`; include the bearer key when connecting a monitoring service.
+## Velocity & Dynamic Server Selector
+```yaml
+proxy:
+  type: "velocity"
 
-## Modifying defaults
+server:
+  name: "lobby"
+  mode: "lobby" # lobby | smp | creative | minigame
 
-The default group and track YAML files are generated automatically, so admins can edit them directly and reload as needed. The plugin is designed to prefer config/editable files over hardcoded group definitions.
-
-## Recommended workflow
-
-1. Review the default group file content.
-2. Change prefixes, weights, and inheritance.
-3. Add or remove permission nodes as needed.
-4. Update player assignments through `/groupmenu` or `/group`.
-5. Adjust any cosmetic access or staff rank permissions in the YAML definitions.
+server-selector:
+  title: "&8Server Selector"
+  rows: 3
+  show-cosmetics-shortcut: true
+  cosmetics-slot: 13
+  servers:
+    smp:
+      server: "smp"
+      name: "&aSMP"
+      material: "GRASS_BLOCK"
+      slot: 11
+      lore:
+        - "&7Connect to the Survival SMP server"
+        - "&eClick to join."
+```
+When `storage.type` is `sqlite` or `postgres`, `/compass` appends live `● Online (X/Y • TPS)` or `● Offline` badges from `badapple_servers`.

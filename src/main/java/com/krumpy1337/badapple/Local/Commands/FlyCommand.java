@@ -1,5 +1,6 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -15,6 +16,15 @@ import java.util.List;
  * Toggles flight for the sender or other players (with appropriate permission).
  */
 public class FlyCommand implements CommandExecutor, TabCompleter {
+    private final GroupManager groupManager;
+
+    public FlyCommand() {
+        this(new GroupManager());
+    }
+
+    public FlyCommand(GroupManager groupManager) {
+        this.groupManager = groupManager;
+    }
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (!sender.isOp() && !sender.hasPermission("badapple.fly")) {
@@ -87,6 +97,7 @@ public class FlyCommand implements CommandExecutor, TabCompleter {
     private void setFly(Player player, boolean enabled) {
         player.setAllowFlight(enabled);
         player.setFlying(enabled);
+        groupManager.setFlyEnabled(player, enabled);
     }
 
     private boolean parseEnabled(String value) {

@@ -1,3 +1,10 @@
 package com.krumpy1337.badapple.Local.Commands;
 
-public record HelpEntry(String command, String description, String permissionNode) {}
+public record HelpEntry(
+        String command,
+        String usage,
+        String description,
+        String permissionNode,
+        String category,
+        boolean requiresVelocity
+) {}

@@ -1,5 +1,6 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Local.Management.ServerApi;
 import net.md_5.bungee.api.chat.ClickEvent;
 import net.md_5.bungee.api.chat.HoverEvent;
@@ -12,11 +13,14 @@ import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
 
 import java.util.List;
+import java.util.Locale;
 
 public final class ApiCommand implements CommandExecutor, TabCompleter {
+    private final BadApple plugin;
     private final ServerApi api;
 
-    public ApiCommand(ServerApi api) {
+    public ApiCommand(BadApple plugin, ServerApi api) {
+        this.plugin = plugin;
         this.api = api;
     }
 
@@ -31,7 +35,7 @@ public final class ApiCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        String action = args.length == 0 ? "generate" : args[0].toLowerCase();
+        String action = args.length == 0 ? "status" : args[0].toLowerCase(Locale.ROOT);
         switch (action) {
             case "generate", "rotate" -> {
                 if (!api.isEnabled()) {
@@ -47,12 +51,26 @@ public final class ApiCommand implements CommandExecutor, TabCompleter {
             case "revoke" -> player.sendMessage(api.revokeKey()
                     ? "§aAPI key revoked."
                     : "§eThere is no API key to revoke.");
+            case "url" -> {
+                if (args.length < 2) {
+                    player.sendMessage("§cUsage: /api url <https://your-domain>");
+                    return true;
+                }
+                String url = args[1].trim().replaceAll("/+$", "");
+                if (!url.startsWith("https://") && !url.startsWith("http://127.0.0.1")) {
+                    player.sendMessage("§cPublic API URL must start with https:// (or http://127.0.0.1 for local testing).");
+                    return true;
+                }
+                plugin.getConfig().set("api.public-url", url);
+                plugin.saveConfig();
+                player.sendMessage("§aSaved api.public-url: §e" + url);
+            }
             case "status" -> {
                 player.sendMessage("§7API listener: " + (api.isEnabled() ? "§a" + api.getAddress() : "§cdisabled"));
-                player.sendMessage("§7API key: " + (api.hasKey() ? "§aconfigured" : "§cnot configured"));
+                player.sendMessage("§7API key: " + (api.hasKey() ? "§aconfigured" : "§cnot configured (run /api generate)"));
                 sendApiUrl(player);
             }
-            default -> player.sendMessage("§7Usage: /api [generate|rotate|revoke|status]");
+            default -> player.sendMessage("§7Usage: /api [status|generate|rotate|revoke|url <https-url>]");
         }
         return true;
     }
@@ -60,7 +78,7 @@ public final class ApiCommand implements CommandExecutor, TabCompleter {
     private void sendApiUrl(Player player) {
         String publicUrl = api.getPublicUrl();
         if (publicUrl.isBlank()) {
-            player.sendMessage("§eAPI URL not configured. Set api.public-url to your HTTPS reverse-proxy URL in config.yml.");
+            player.sendMessage("§eAPI URL not configured. Run §f/api url https://... §eor set api.public-url in config.yml.");
             return;
         }
         sendCopyable(player, "API URL", publicUrl);
@@ -78,8 +96,8 @@ public final class ApiCommand implements CommandExecutor, TabCompleter {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length != 1) return List.of();
-        return List.of("generate", "rotate", "revoke", "status").stream()
-                .filter(value -> value.startsWith(args[0].toLowerCase()))
+        return List.of("status", "generate", "rotate", "revoke", "url").stream()
+                .filter(value -> value.startsWith(args[0].toLowerCase(Locale.ROOT)))
                 .toList();
     }
 }

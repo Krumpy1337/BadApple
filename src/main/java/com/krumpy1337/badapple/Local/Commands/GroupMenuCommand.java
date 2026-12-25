@@ -1,12 +1,13 @@
 package com.krumpy1337.badapple.Local.Commands;
 
 import com.krumpy1337.badapple.BadApple;
+import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
 import com.krumpy1337.badapple.Local.Permissions.GroupConfig;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import com.krumpy1337.badapple.Local.Permissions.PermissionManager;
-import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -18,1400 +19,727 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
-import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
-import org.bukkit.inventory.meta.SkullMeta;
+import org.bukkit.persistence.PersistentDataType;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * GUI-driven group manager used by staff to create/modify groups, tracks, permissions and player assignments.
+ * Redesigned, bordered GUI-driven manager for groups, permissions, tracks, and players.
  */
 public class GroupMenuCommand implements CommandExecutor, Listener, TabCompleter {
-    private static final String MAIN_TITLE = "§8Group Manager";
-    private static final String GROUP_ACTION_TITLE = "§8Group Actions";
-    private static final String TRACK_TITLE = "§8Track Manager";
-    private static final String TRACK_ACTION_TITLE = "§8Track Actions";
-    private static final String PERMISSION_TITLE = "§8Permissions";
-    private static final String PLAYER_TITLE = "§8Group Players";
-    private static final Material FILLER_MATERIAL = Material.GRAY_STAINED_GLASS_PANE;
-    private static final List<String> FALLBACK_PERMISSIONS = Arrays.asList(
-            "badapple.group",
-                "minecraft.command.op"
-        );
+    private static final List<String> FALLBACK_PERMISSIONS = Arrays.asList("badapple.group", "minecraft.command.op");
+    private static final long PERM_CACHE_TTL_MS = 30_000L;
+    private static volatile Map<String, List<String>> permCache = null;
+    private static volatile long permCacheTs = 0L;
 
-        private List<String> gatherAvailablePermissions() {
-            List<String> perms = new ArrayList<>();
-            for (org.bukkit.permissions.Permission p : Bukkit.getPluginManager().getPermissions()) {
-                String name = p == null ? null : p.getName();
-                if (name != null && !name.trim().isEmpty() && !perms.contains(name)) {
-                    perms.add(name);
-                }
-            }
-            for (String s : FALLBACK_PERMISSIONS) {
-                if (!perms.contains(s)) perms.add(s);
-            }
-            Collections.sort(perms);
-            return perms;
-        }
+    private static final Map<UUID, PendingInput> PENDING_INPUT = new ConcurrentHashMap<>();
 
-        private static java.util.Map<String, List<String>> PERM_CACHE = null;
-        private static long PERM_CACHE_TS = 0L;
-        private static final long PERM_CACHE_TTL_MS = 30_000L; // 30 seconds
+    private final GroupManager groupManager;
+    private final CosmeticsCommand cosmeticsCommand;
+    private final NamespacedKey valueKey;
 
-        private java.util.Map<String, List<String>> gatherPermissionsByPlugin() {
-            long now = System.currentTimeMillis();
-            if (PERM_CACHE != null && (now - PERM_CACHE_TS) < PERM_CACHE_TTL_MS) {
-                return PERM_CACHE;
-            }
-
-            java.util.Map<String, List<String>> map = new HashMap<>();
-            for (org.bukkit.permissions.Permission p : Bukkit.getPluginManager().getPermissions()) {
-                if (p == null) continue;
-                String name = p.getName();
-                if (name == null || name.trim().isEmpty()) continue;
-                String key = name.contains(".") ? name.substring(0, name.indexOf('.')) : "global";
-                map.computeIfAbsent(key, k -> new ArrayList<>());
-                List<String> list = map.get(key);
-                if (!list.contains(name)) list.add(name);
-            }
-            // include fallback perms under 'badapple'
-            for (String s : FALLBACK_PERMISSIONS) {
-                String key = s.contains(".") ? s.substring(0, s.indexOf('.')) : "global";
-                map.computeIfAbsent(key, k -> new ArrayList<>());
-                List<String> list = map.get(key);
-                if (!list.contains(s)) list.add(s);
-            }
-            // sort entries
-            for (List<String> list : map.values()) {
-                Collections.sort(list);
-            }
-
-            PERM_CACHE = map;
-            PERM_CACHE_TS = now;
-            return PERM_CACHE;
-        }
-
-    private final GroupManager groupManager = new GroupManager();
-    private final Map<UUID, String> selectedGroup = new HashMap<>();
-    private final Map<UUID, String> selectedTrack = new HashMap<>();
-    private static final Map<UUID, PendingInput> pendingInput = new HashMap<>();
+    public GroupMenuCommand(GroupManager groupManager, CosmeticsCommand cosmeticsCommand) {
+        this.groupManager = groupManager;
+        this.cosmeticsCommand = cosmeticsCommand;
+        this.valueKey = new NamespacedKey(BadApple.getPlugin(BadApple.class), "menu_value");
+    }
 
     public static boolean hasPendingInput(Player player) {
-        return player != null && pendingInput.containsKey(player.getUniqueId());
+        return player != null && PENDING_INPUT.containsKey(player.getUniqueId());
     }
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!(sender instanceof Player)) {
+        if (!(sender instanceof Player player)) {
             sender.sendMessage("§cOnly players can use this command.");
             return true;
         }
-
-        Player player = (Player) sender;
         if (!player.isOp() && !player.hasPermission("badapple.group")) {
             player.sendMessage("§cYou do not have permission to manage groups.");
             return true;
         }
-
         openMainMenu(player);
         return true;
     }
 
-    private void openMainMenu(Player player) {
-        Inventory inventory = Bukkit.createInventory(new GroupMenuHolder("", "MAIN"), 54, MAIN_TITLE);
-        fillInventoryWithGlass(inventory);
-        inventory.setItem(0, createItem(Material.GREEN_WOOL, "§aCreate Group", Collections.singletonList("§7Type a name in chat.")));
-        inventory.setItem(1, createItem(Material.ANVIL, "§eRename Selected", Collections.singletonList("§7Click a group first.")));
-        inventory.setItem(2, createItem(Material.NAME_TAG, "§6Set Prefix", Collections.singletonList("§7Click a group first.")));
-        inventory.setItem(3, createItem(Material.NETHER_STAR, "§dSet Weight", Collections.singletonList("§7Click a group first.")));
-        inventory.setItem(4, createItem(Material.BOOK, "§dPermissions", Collections.singletonList("§7Click a group first.")));
-        inventory.setItem(5, createItem(Material.PLAYER_HEAD, "§bAssign User", Collections.singletonList("§7Click a group first.")));
-        inventory.setItem(6, createItem(Material.SKELETON_SKULL, "§cRemove User", Collections.singletonList("§7Click a group first.")));
-        inventory.setItem(7, createItem(Material.RED_WOOL, "§4Delete Group", Collections.singletonList("§7Click a group first.")));
-        inventory.setItem(8, createItem(Material.MAP, "§aGroups", Collections.singletonList("§7Open the full group directory.")));
-        inventory.setItem(9, createItem(Material.PLAYER_HEAD, "§bPlayers", Collections.singletonList("§7Manage player group settings.")));
-        inventory.setItem(10, createItem(Material.MAP, "§dTrack Manager", Collections.singletonList("§7Manage rank tracks.")));
-        inventory.setItem(11, createItem(Material.FIREWORK_ROCKET, "§dCosmetics", Collections.singletonList("§7Open the cosmetic toggles menu.")));
-        inventory.setItem(17, createItem(Material.CLOCK, "§9Refresh", Collections.singletonList("§7Refreshes the menu.")));
+    public void openMainMenu(Player player) {
+        Inventory inv = Bukkit.createInventory(new MenuHolder("MAIN", "", 0, ""), 27, "§8Group & Rank Manager");
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
 
-        String selected = selectedGroup.get(player.getUniqueId());
-        if (selected != null) {
-            inventory.setItem(13, createItem(Material.NAME_TAG, "§aSelected: " + selected, Arrays.asList(
-                    "§7Prefix: §r" + GroupConfig.getGroupPrefix(selected),
-                    "§7Weight: §r" + groupManager.getGroupWeight(selected),
-                    "§7Parent: §r" + (groupManager.getParentGroup(selected).isEmpty() ? "none" : groupManager.getParentGroup(selected)),
-                    "§7Track: §r" + (groupManager.getTrackForGroup(selected).isEmpty() ? "none" : groupManager.getTrackForGroup(selected))
-            )));
-        }
-
-        player.openInventory(inventory);
+        inv.setItem(10, GuiItemFactory.createItem(Material.NAME_TAG, "§aGroups",
+                List.of("§7Total groups: §f" + groupManager.getGroups().size(), "§eClick to browse or create groups.")));
+        inv.setItem(12, GuiItemFactory.createItem(Material.PLAYER_HEAD, "§bPlayers",
+                List.of("§7Online: §f" + Bukkit.getOnlinePlayers().size(), "§eClick to manage player ranks & suffixes.")));
+        inv.setItem(14, GuiItemFactory.createItem(Material.MAP, "§dTracks",
+                List.of("§7Total tracks: §f" + groupManager.getTracks().size(), "§eClick to manage promotion tracks.")));
+        inv.setItem(16, GuiItemFactory.createItem(Material.FIREWORK_ROCKET, "§6Cosmetics",
+                Collections.singletonList("§eClick to open the cosmetics menu.")));
+        inv.setItem(22, GuiItemFactory.createCloseButton());
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
     }
 
-    private void openGroupDirectoryMenu(Player player) {
-        Inventory inventory = Bukkit.createInventory(new GroupMenuHolder("", "GROUP_DIRECTORY"), 54, "§8Group Directory");
-        fillInventoryWithGlass(inventory);
-        int slot = 0;
-        List<String> groups = groupManager.getGroups();
-        if (groups.isEmpty()) {
-            inventory.setItem(22, createItem(Material.BARRIER, "§cNo groups yet", Collections.singletonList("§7Use create group from the main menu.")));
+    private void openGroupDirectory(Player player, int page) {
+        List<String> groups = new ArrayList<>(groupManager.getGroups());
+        groups.sort((a, b) -> Integer.compare(groupManager.getGroupWeight(a), groupManager.getGroupWeight(b)));
+
+        int perPage = GuiItemFactory.CONTENT_SLOTS_54.length;
+        int totalPages = Math.max(1, (int) Math.ceil((double) groups.size() / perPage));
+        int current = Math.max(0, Math.min(page, totalPages - 1));
+
+        Inventory inv = Bukkit.createInventory(new MenuHolder("GROUP_DIR", "", current, ""), 54, "§8Groups");
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        int start = current * perPage;
+        int end = Math.min(groups.size(), start + perPage);
+        for (int i = start; i < end; i++) {
+            String group = groups.get(i);
+            String parent = groupManager.getParentGroup(group);
+            String track = groupManager.getTrackForGroup(group);
+            ItemStack item = tagItem(GuiItemFactory.createItem(Material.NAME_TAG, "§a" + group, List.of(
+                    "§7Prefix: §r" + groupManager.groupPrefix(group),
+                    "§7Weight: §f" + groupManager.getGroupWeight(group),
+                    "§7Parent: §f" + (parent.isEmpty() ? "none" : parent),
+                    "§7Track: §f" + (track.isEmpty() ? "none" : track),
+                    "§7Permissions: §f" + groupManager.getPermissions(group).size(),
+                    "§eClick to manage."
+            )), group);
+            inv.setItem(GuiItemFactory.CONTENT_SLOTS_54[i - start], item);
+        }
+
+        inv.setItem(45, GuiItemFactory.createItem(Material.EMERALD, "§aCreate Group", Collections.singletonList("§eClick to type a new group name.")));
+        if (current > 0) inv.setItem(47, GuiItemFactory.createItem(Material.ARROW, "§ePrevious Page", Collections.emptyList()));
+        inv.setItem(49, GuiItemFactory.createBackButton("§7Return to main menu."));
+        if (current + 1 < totalPages) inv.setItem(51, GuiItemFactory.createItem(Material.ARROW, "§eNext Page", Collections.emptyList()));
+        inv.setItem(53, GuiItemFactory.createCloseButton());
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
+    }
+
+    private void openGroupDetail(Player player, String group) {
+        String parent = groupManager.getParentGroup(group);
+        Inventory inv = Bukkit.createInventory(new MenuHolder("GROUP_DETAIL", group, 0, ""), 27, "§8Group: " + group);
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        inv.setItem(4, GuiItemFactory.createItem(Material.NETHER_STAR, "§a" + group, List.of(
+                "§7Prefix: §r" + groupManager.groupPrefix(group),
+                "§7Weight: §f" + groupManager.getGroupWeight(group),
+                "§7Parent: §f" + (parent.isEmpty() ? "none" : parent)
+        )));
+
+        inv.setItem(10, GuiItemFactory.createItem(Material.ANVIL, "§eRename", Collections.singletonList("§eClick to type a new name.")));
+        inv.setItem(11, GuiItemFactory.createItem(Material.NAME_TAG, "§6Set Prefix", Collections.singletonList("§eClick to type a new prefix.")));
+        inv.setItem(12, GuiItemFactory.createItem(Material.FEATHER, "§dSet Weight", Collections.singletonList("§eClick to type a weight number.")));
+        inv.setItem(13, GuiItemFactory.createItem(Material.LEAD, "§bSet Parent", Collections.singletonList("§eClick to type parent group (or 'none').")));
+        inv.setItem(14, GuiItemFactory.createItem(Material.BOOK, "§aPermissions", Collections.singletonList("§eClick to toggle permissions.")));
+        inv.setItem(15, GuiItemFactory.createItem(Material.PLAYER_HEAD, "§bAssign Player", Collections.singletonList("§eClick to assign an online player.")));
+        inv.setItem(16, GuiItemFactory.createItem(Material.RED_WOOL, "§cDelete Group", Collections.singletonList("§cPermanently delete this group.")));
+
+        inv.setItem(22, GuiItemFactory.createBackButton("§7Return to groups."));
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
+    }
+
+    private void openConfirmDeleteGroup(Player player, String group) {
+        Inventory inv = Bukkit.createInventory(new MenuHolder("CONFIRM_DELETE", group, 0, ""), 27, "§8Delete " + group + "?");
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+        inv.setItem(4, GuiItemFactory.createItem(Material.RED_WOOL, "§cDelete Group: §f" + group,
+                Collections.singletonList("§7This action cannot be undone.")));
+        inv.setItem(11, GuiItemFactory.createItem(Material.LIME_WOOL, "§aConfirm Delete",
+                Collections.singletonList("§cPermanently delete §f" + group)));
+        inv.setItem(15, GuiItemFactory.createItem(Material.RED_STAINED_GLASS_PANE, "§eCancel",
+                Collections.singletonList("§7Return to group settings.")));
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
+    }
+
+    private void openAssignPlayerMenu(Player player, String group, int page) {
+        List<Player> online = new ArrayList<>(Bukkit.getOnlinePlayers());
+        int perPage = GuiItemFactory.CONTENT_SLOTS_54.length;
+        int totalPages = Math.max(1, (int) Math.ceil((double) online.size() / perPage));
+        int current = Math.max(0, Math.min(page, totalPages - 1));
+
+        Inventory inv = Bukkit.createInventory(new MenuHolder("ASSIGN_PLAYER", group, current, ""), 54, "§8Assign to " + group);
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        if (online.isEmpty()) {
+            inv.setItem(22, GuiItemFactory.createItem(Material.BARRIER, "§cNo Players Online", Collections.emptyList()));
         } else {
-            for (String group : groups) {
-                if (slot >= 45) {
-                    break;
-                }
-                List<String> lore = new ArrayList<>();
-                lore.add("§7Prefix: §r" + GroupConfig.getGroupPrefix(group));
-                lore.add("§7Weight: §r" + groupManager.getGroupWeight(group));
-                lore.add("§7Parent: §r" + (groupManager.getParentGroup(group).isEmpty() ? "none" : groupManager.getParentGroup(group)));
-                lore.add("§7Track: §r" + (groupManager.getTrackForGroup(group).isEmpty() ? "none" : groupManager.getTrackForGroup(group)));
-                lore.add("§7Permissions: §r" + groupManager.getPermissions(group).size());
-                lore.add("§7Click to select");
-                inventory.setItem(slot, createItem(Material.NAME_TAG, "§a" + group, lore));
-                slot++;
-            }
-        }
-        inventory.setItem(49, createItem(Material.ARROW, "§9Back", Collections.singletonList("§7Return to group manager.")));
-        player.openInventory(inventory);
-    }
-
-    private void openGroupActionMenu(Player player, String group) {
-        selectedGroup.put(player.getUniqueId(), group);
-        Inventory inventory = Bukkit.createInventory(new GroupMenuHolder(group, "GROUP_ACTION"), 54, GROUP_ACTION_TITLE);
-        fillInventoryWithGlass(inventory);
-        inventory.setItem(0, createItem(Material.ANVIL, "§eRename Group", Collections.singletonList("§7Type a new group name in chat.")));
-        inventory.setItem(1, createItem(Material.NAME_TAG, "§6Set Prefix", Collections.singletonList("§7Type a new prefix in chat.")));
-        inventory.setItem(2, createItem(Material.NETHER_STAR, "§dSet Weight", Collections.singletonList("§7Type a rank weight in chat.")));
-        inventory.setItem(3, createItem(Material.BOOK, "§dToggle Permissions", Collections.singletonList("§7Open permission menu.")));
-        inventory.setItem(4, createItem(Material.PLAYER_HEAD, "§bAssign User", Collections.singletonList("§7Select a player to assign.")));
-        inventory.setItem(5, createItem(Material.SKELETON_SKULL, "§cRemove User", Collections.singletonList("§7Select a player to remove.")));
-        inventory.setItem(6, createItem(Material.RED_WOOL, "§4Delete Group", Collections.singletonList("§7Delete this group.")));
-        inventory.setItem(8, createItem(Material.ARROW, "§9Back", Collections.singletonList("§7Return to group list.")));
-        inventory.setItem(22, createItem(Material.NAME_TAG, "§aSelected Group", Arrays.asList("§7" + group, "§7Prefix: §r" + GroupConfig.getGroupPrefix(group), "§7Weight: §r" + groupManager.getGroupWeight(group))));
-        player.openInventory(inventory);
-    }
-
-    private void openTrackMenu(Player player) {
-        Inventory inventory = Bukkit.createInventory(new GroupMenuHolder("", "TRACK_MENU"), 54, TRACK_TITLE);
-        fillInventoryWithGlass(inventory);
-        inventory.setItem(0, createItem(Material.GREEN_WOOL, "§aCreate Track", Collections.singletonList("§7Type a track name in chat.")));
-        inventory.setItem(1, createItem(Material.BOOK, "§eAdd Group To Track", Collections.singletonList("§7Select a track first.")));
-        inventory.setItem(2, createItem(Material.RED_WOOL, "§cRemove Group From Track", Collections.singletonList("§7Select a track first.")));
-        inventory.setItem(3, createItem(Material.GOLDEN_AXE, "§6Promote Player", Collections.singletonList("§7Select a track first.")));
-        inventory.setItem(4, createItem(Material.IRON_AXE, "§7Demote Player", Collections.singletonList("§7Select a track first.")));
-        inventory.setItem(8, createItem(Material.ARROW, "§9Back", Collections.singletonList("§7Return to group manager.")));
-
-        int slot = 9;
-        for (String track : groupManager.getTracks()) {
-            if (slot >= 45) {
-                break;
-            }
-            List<String> lore = new ArrayList<>();
-            lore.add("§7Groups: §r" + String.join(" -> ", groupManager.getTrackGroups(track)));
-            lore.add("§7Click to manage");
-            inventory.setItem(slot, createItem(Material.MAP, "§a" + track, lore));
-            slot++;
-        }
-        player.openInventory(inventory);
-    }
-
-    private void openTrackActionMenu(Player player, String track) {
-        selectedTrack.put(player.getUniqueId(), track);
-        Inventory inventory = Bukkit.createInventory(new GroupMenuHolder(track, "TRACK_ACTION"), 54, TRACK_ACTION_TITLE);
-        fillInventoryWithGlass(inventory);
-        inventory.setItem(0, createItem(Material.GREEN_WOOL, "§aAdd Group To Track", Collections.singletonList("§7Choose a group to add.")));
-        inventory.setItem(1, createItem(Material.RED_WOOL, "§cRemove Group From Track", Collections.singletonList("§7Choose a group to remove.")));
-        inventory.setItem(2, createItem(Material.GOLDEN_AXE, "§6Promote Player", Collections.singletonList("§7Move a player up this track.")));
-        inventory.setItem(3, createItem(Material.IRON_AXE, "§7Demote Player", Collections.singletonList("§7Move a player down this track.")));
-        inventory.setItem(8, createItem(Material.ARROW, "§9Back", Collections.singletonList("§7Return to track list.")));
-        inventory.setItem(22, createItem(Material.NAME_TAG, "§aTrack", Arrays.asList("§7" + track, "§7Order: §r" + String.join(" -> ", groupManager.getTrackGroups(track)))));
-        player.openInventory(inventory);
-    }
-
-    private void openPermissionMenu(Player player, String group) {
-            openPermissionMenu(player, group, 0);
-        }
-
-        private void openPermissionMenu(Player player, String group, int page) {
-            // Show list of plugin folders with pagination
-            java.util.Map<String, List<String>> map = gatherPermissionsByPlugin();
-            List<String> keys = new ArrayList<>(map.keySet());
-            Collections.sort(keys);
-
-            int perPage = 45;
-            int totalPages = Math.max(1, (int) Math.ceil((double) keys.size() / perPage));
-            int normalizedPage = Math.max(0, Math.min(page, totalPages - 1));
-
-            Inventory inventory = Bukkit.createInventory(new GroupMenuHolder(group, "PERMISSIONS_ROOT", normalizedPage), 54, PERMISSION_TITLE);
-            fillInventoryWithGlass(inventory);
-
-            int slot = 0;
-            int start = normalizedPage * perPage;
-            int end = Math.min(keys.size(), start + perPage);
+            int start = current * perPage;
+            int end = Math.min(online.size(), start + perPage);
             for (int i = start; i < end; i++) {
-                if (slot >= 45) break;
-                String key = keys.get(i);
-                List<String> list = map.getOrDefault(key, new ArrayList<>());
-                inventory.setItem(slot, createItem(Material.MAP, "§a" + key, Collections.singletonList("§7Permissions: §r" + list.size())));
-                slot++;
+                Player target = online.get(i);
+                String cur = groupManager.getGroup(target);
+                boolean inGroup = group.equalsIgnoreCase(cur);
+                ItemStack head = tagItem(GuiItemFactory.createPlayerHead(target.getName(),
+                        (inGroup ? "§a✔ " : "§f") + target.getName(),
+                        List.of("§7Current group: §f" + cur, "§eClick to assign to §f" + group)), target.getName());
+                inv.setItem(GuiItemFactory.CONTENT_SLOTS_54[i - start], head);
             }
-
-            if (normalizedPage > 0) {
-                inventory.setItem(45, createItem(Material.ARROW, "§ePrevious Page", Collections.singletonList("§7Go to previous page.")));
-            }
-            inventory.setItem(49, createItem(Material.BOOK, "§eCustom Node", Collections.singletonList("§7Type a custom permission in chat.")));
-            if (normalizedPage < totalPages - 1) {
-                inventory.setItem(51, createItem(Material.ARROW, "§eNext Page", Collections.singletonList("§7Go to next page.")));
-            }
-            inventory.setItem(53, createItem(Material.ARROW, "§9Back", Collections.singletonList("§7Return to group actions.")));
-            player.openInventory(inventory);
         }
 
-        private void openPermissionPluginMenu(Player player, String group, String pluginKey, int page) {
-            openPermissionPluginMenu(player, group, pluginKey, page, null);
+        if (current > 0) inv.setItem(47, GuiItemFactory.createItem(Material.ARROW, "§ePrevious Page", Collections.emptyList()));
+        inv.setItem(49, GuiItemFactory.createBackButton("§7Return to " + group + "."));
+        if (current + 1 < totalPages) inv.setItem(51, GuiItemFactory.createItem(Material.ARROW, "§eNext Page", Collections.emptyList()));
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
+    }
+
+    private void openPermissionFolders(Player player, String group, int page) {
+        Map<String, List<String>> map = gatherPermissionsByPlugin();
+        List<String> keys = new ArrayList<>(map.keySet());
+        Collections.sort(keys);
+
+        int perPage = GuiItemFactory.CONTENT_SLOTS_54.length;
+        int totalPages = Math.max(1, (int) Math.ceil((double) keys.size() / perPage));
+        int current = Math.max(0, Math.min(page, totalPages - 1));
+
+        Inventory inv = Bukkit.createInventory(new MenuHolder("PERM_FOLDERS", group, current, ""), 54, "§8Perms: " + group);
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        int start = current * perPage;
+        int end = Math.min(keys.size(), start + perPage);
+        for (int i = start; i < end; i++) {
+            String key = keys.get(i);
+            ItemStack item = tagItem(GuiItemFactory.createItem(Material.CHEST, "§e" + key,
+                    List.of("§7Nodes: §f" + map.get(key).size(), "§eClick to browse nodes.")), key);
+            inv.setItem(GuiItemFactory.CONTENT_SLOTS_54[i - start], item);
         }
 
-        private void openPermissionPluginMenu(Player player, String group, String pluginKey, int page, String subgroup) {
-            java.util.Map<String, List<String>> map = gatherPermissionsByPlugin();
-            List<String> list = map.getOrDefault(pluginKey, new ArrayList<>());
+        inv.setItem(45, GuiItemFactory.createItem(Material.PAPER, "§aAdd Custom Node", Collections.singletonList("§eClick to type a permission node.")));
+        if (current > 0) inv.setItem(47, GuiItemFactory.createItem(Material.ARROW, "§ePrevious Page", Collections.emptyList()));
+        inv.setItem(49, GuiItemFactory.createBackButton("§7Return to " + group + "."));
+        if (current + 1 < totalPages) inv.setItem(51, GuiItemFactory.createItem(Material.ARROW, "§eNext Page", Collections.emptyList()));
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
+    }
 
-            // If plugin has many permissions and no subgroup selected, show subgroup folders
-            int SUBGROUP_THRESHOLD = 500;
-            if (subgroup == null && list.size() > SUBGROUP_THRESHOLD) {
-                // Build subgroup map by the second token
-                java.util.Map<String, List<String>> subMap = new HashMap<>();
-                for (String perm : list) {
-                    String[] parts = perm.split("\\.");
-                    String key = parts.length >= 2 ? parts[1] : "misc";
-                    subMap.computeIfAbsent(key, k -> new ArrayList<>()).add(perm);
-                }
-                List<String> keys = new ArrayList<>(subMap.keySet());
-                Collections.sort(keys);
+    private void openPermissionNodes(Player player, String group, String pluginKey, int page) {
+        List<String> perms = gatherPermissionsByPlugin().getOrDefault(pluginKey, Collections.emptyList());
+        List<String> direct = GroupConfig.getPermissions(group);
+        List<String> effective = groupManager.getPermissions(group);
 
-                int perPage = 45;
-                int totalPages = Math.max(1, (int) Math.ceil((double) keys.size() / perPage));
-                int normalizedPage = Math.max(0, Math.min(page, totalPages - 1));
+        int perPage = GuiItemFactory.CONTENT_SLOTS_54.length;
+        int totalPages = Math.max(1, (int) Math.ceil((double) perms.size() / perPage));
+        int current = Math.max(0, Math.min(page, totalPages - 1));
 
-                Inventory inventory = Bukkit.createInventory(new GroupMenuHolder(group, "PERMISSIONS_PLUGIN", normalizedPage, pluginKey), 54, PERMISSION_TITLE);
-                fillInventoryWithGlass(inventory);
+        Inventory inv = Bukkit.createInventory(new MenuHolder("PERM_NODES", group, current, pluginKey), 54, "§8Perms: " + pluginKey);
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
 
-                int slot = 0;
-                int start = normalizedPage * perPage;
-                int end = Math.min(keys.size(), start + perPage);
-                for (int i = start; i < end && slot < 45; i++) {
-                    String key = keys.get(i);
-                    List<String> bucket = subMap.getOrDefault(key, new ArrayList<>());
-                    inventory.setItem(slot++, createItem(Material.MAP, "§a" + key, Collections.singletonList("§7Permissions: §r" + bucket.size())));
-                }
-
-                if (normalizedPage > 0) {
-                    inventory.setItem(45, createItem(Material.ARROW, "§ePrevious Page", Collections.singletonList("§7Go to previous page.")));
-                }
-                inventory.setItem(49, createItem(Material.BOOK, "§eCustom Node", Collections.singletonList("§7Type a custom permission in chat.")));
-                if (normalizedPage < totalPages - 1) {
-                    inventory.setItem(51, createItem(Material.ARROW, "§eNext Page", Collections.singletonList("§7Go to next page.")));
-                }
-                inventory.setItem(53, createItem(Material.ARROW, "§9Back", Collections.singletonList("§7Return to plugin list.")));
-                player.openInventory(inventory);
-                return;
-            }
-
-            // Otherwise show permissions (either entire plugin or a specific subgroup)
-            List<String> displayList;
-            if (subgroup == null) {
-                displayList = list;
-            } else {
-                displayList = new ArrayList<>();
-                for (String perm : list) {
-                    String[] parts = perm.split("\\.");
-                    if (parts.length >= 2 && parts[1].equals(subgroup)) {
-                        displayList.add(perm);
-                    }
-                }
-            }
-
-            int perPage = 44; // reserve one slot for wildcard
-            int totalPages = Math.max(1, (int) Math.ceil((double) displayList.size() / perPage));
-            int normalizedPage = Math.max(0, Math.min(page, totalPages - 1));
-
-            Inventory inventory = Bukkit.createInventory(new GroupMenuHolder(group, "PERMISSIONS_PLUGIN", normalizedPage, pluginKey + (subgroup == null ? "" : "|" + subgroup)), 54, PERMISSION_TITLE);
-            fillInventoryWithGlass(inventory);
-
-            int slot = 0;
-            // Wildcard entry
-            String wildcard = pluginKey + (subgroup == null ? ".*" : "." + subgroup + ".*");
-            boolean wildcardEnabled = groupManager.getPermissions(group).contains(wildcard);
-            inventory.setItem(slot++, createItem(Material.NETHER_STAR, (wildcardEnabled ? "§a" : "§c") + wildcard, Collections.singletonList("§7Toggle all permissions for " + (subgroup == null ? pluginKey : pluginKey + "." + subgroup))));
-
-            int start = normalizedPage * perPage;
-            int end = Math.min(displayList.size(), start + perPage);
-            for (int i = start; i < end && slot < 45; i++) {
-                String permission = displayList.get(i);
-                boolean enabled = groupManager.getPermissions(group).contains(permission);
-                Material material = enabled ? Material.LIME_WOOL : Material.RED_WOOL;
-                String title = enabled ? "§a" + permission : "§c" + permission;
-                inventory.setItem(slot++, createItem(material, title, Collections.singletonList("§7Click to toggle.")));
-            }
-
-            if (normalizedPage > 0) {
-                inventory.setItem(45, createItem(Material.ARROW, "§ePrevious Page", Collections.singletonList("§7Go to previous page.")));
-            }
-            inventory.setItem(49, createItem(Material.BOOK, "§eCustom Node", Collections.singletonList("§7Type a custom permission in chat.")));
-            if (normalizedPage < totalPages - 1) {
-                inventory.setItem(51, createItem(Material.ARROW, "§eNext Page", Collections.singletonList("§7Go to next page.")));
-            }
-            inventory.setItem(53, createItem(Material.ARROW, "§9Back", Collections.singletonList("§7Return to plugin list.")));
-            player.openInventory(inventory);
+        int start = current * perPage;
+        int end = Math.min(perms.size(), start + perPage);
+        for (int i = start; i < end; i++) {
+            String perm = perms.get(i);
+            boolean hasDirect = direct.contains(perm);
+            boolean hasEffective = effective.contains(perm);
+            Material mat = hasDirect ? Material.LIME_DYE : (hasEffective ? Material.YELLOW_DYE : Material.GRAY_DYE);
+            String title = (hasDirect ? "§a✔ " : hasEffective ? "§e~ " : "§7") + perm;
+            List<String> lore = List.of(
+                    hasDirect ? "§aDirect permission" : hasEffective ? "§eInherited permission" : "§7Not granted",
+                    hasDirect ? "§eClick to remove." : "§eClick to add."
+            );
+            ItemStack item = hasDirect
+                    ? GuiItemFactory.createGlowingItem(mat, title, lore)
+                    : GuiItemFactory.createItem(mat, title, lore);
+            inv.setItem(GuiItemFactory.CONTENT_SLOTS_54[i - start], tagItem(item, perm));
         }
+
+        if (current > 0) inv.setItem(47, GuiItemFactory.createItem(Material.ARROW, "§ePrevious Page", Collections.emptyList()));
+        inv.setItem(49, GuiItemFactory.createBackButton("§7Return to plugin folders."));
+        if (current + 1 < totalPages) inv.setItem(51, GuiItemFactory.createItem(Material.ARROW, "§eNext Page", Collections.emptyList()));
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
+    }
 
     public void openPlayerManagementMenu(Player player) {
-        Inventory inventory = Bukkit.createInventory(new GroupMenuHolder("", "PLAYER_LIST"), 54, "§8Players");
-        fillInventoryWithGlass(inventory);
-        int slot = 0;
-        for (Player target : Bukkit.getOnlinePlayers()) {
-            if (slot >= 45) {
-                break;
+        openPlayerDirectory(player, 0);
+    }
+
+    private void openPlayerDirectory(Player player, int page) {
+        List<Player> online = new ArrayList<>(Bukkit.getOnlinePlayers());
+        int perPage = GuiItemFactory.CONTENT_SLOTS_54.length;
+        int totalPages = Math.max(1, (int) Math.ceil((double) online.size() / perPage));
+        int current = Math.max(0, Math.min(page, totalPages - 1));
+
+        Inventory inv = Bukkit.createInventory(new MenuHolder("PLAYER_DIR", "", current, ""), 54, "§8Players");
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        if (online.isEmpty()) {
+            inv.setItem(22, GuiItemFactory.createItem(Material.BARRIER, "§cNo Players Online", Collections.emptyList()));
+        } else {
+            int start = current * perPage;
+            int end = Math.min(online.size(), start + perPage);
+            for (int i = start; i < end; i++) {
+                Player target = online.get(i);
+                ItemStack head = tagItem(GuiItemFactory.createPlayerHead(target.getName(), "§b" + target.getName(), List.of(
+                        "§7Group: §f" + groupManager.getGroup(target),
+                        "§7Coins: §a" + groupManager.getCoins(target),
+                        "§eClick to manage."
+                )), target.getName());
+                inv.setItem(GuiItemFactory.CONTENT_SLOTS_54[i - start], head);
             }
-            List<String> lore = new ArrayList<>();
-            String targetGroup = groupManager.getGroup(target);
-            lore.add("§7Group: §r" + (targetGroup.isEmpty() ? "none" : targetGroup));
-            lore.add("§7Suffix: §r" + (groupManager.getUserSuffix(target).isEmpty() ? "none" : groupManager.getUserSuffix(target)));
-            lore.add("§7Custom perms: §r" + groupManager.getUserPermissions(target).size());
-            lore.add("§7Click to manage");
-            inventory.setItem(slot, createPlayerHead(target.getName(), "§a" + target.getName(), lore));
-            slot++;
         }
-        inventory.setItem(49, createItem(Material.ARROW, "§9Back", Collections.singletonList("§7Return to group manager.")));
-        player.openInventory(inventory);
+
+        if (current > 0) inv.setItem(47, GuiItemFactory.createItem(Material.ARROW, "§ePrevious Page", Collections.emptyList()));
+        inv.setItem(49, GuiItemFactory.createBackButton("§7Return to main menu."));
+        if (current + 1 < totalPages) inv.setItem(51, GuiItemFactory.createItem(Material.ARROW, "§eNext Page", Collections.emptyList()));
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
     }
 
     public void openPlayerActionMenu(Player player, String targetName) {
         Player target = Bukkit.getPlayerExact(targetName);
-        if (target == null) {
-            player.sendMessage("§cPlayer is no longer online.");
-            openPlayerManagementMenu(player);
-            return;
-        }
+        String group = target != null ? groupManager.getGroup(target) : "Offline";
+        String suffix = target != null ? groupManager.getUserSuffix(target) : "";
+        String track = target != null ? groupManager.getTrackForGroup(group) : "";
 
-        Inventory inventory = Bukkit.createInventory(new GroupMenuHolder(targetName, "PLAYER_ACTION"), 54, "§8Player Controls");
-        fillInventoryWithGlass(inventory);
-        inventory.setItem(0, createItem(Material.NAME_TAG, "§6Set Group", Collections.singletonList("§7Assign a new group.")));
-        inventory.setItem(1, createItem(Material.BOOK, "§eSet Suffix", Collections.singletonList("§7Set a custom suffix in chat.")));
-        inventory.setItem(2, createItem(Material.BOOK, "§cClear Suffix", Collections.singletonList("§7Remove the player suffix.")));
-        inventory.setItem(3, createItem(Material.BOOK, "§dToggle Permissions", Collections.singletonList("§7Open player permission toggles.")));
-        inventory.setItem(4, createItem(Material.PAPER, "§dView Group Settings", Collections.singletonList("§7Open the selected group menu.")));
-        inventory.setItem(5, createItem(Material.REDSTONE, "§4Open Punish Menu", Collections.singletonList("§7Jump to punishment actions.")));
-        inventory.setItem(8, createItem(Material.ARROW, "§9Back", Collections.singletonList("§7Return to player list.")));
-        inventory.setItem(22, createItem(Material.PLAYER_HEAD, "§bTarget", Arrays.asList(
-                "§7" + target.getName(),
-                "§7Group: §r" + (groupManager.getGroup(target).isEmpty() ? "none" : groupManager.getGroup(target)),
-                "§7Suffix: §r" + (groupManager.getUserSuffix(target).isEmpty() ? "none" : groupManager.getUserSuffix(target))
+        Inventory inv = Bukkit.createInventory(new MenuHolder("PLAYER_DETAIL", targetName, 0, ""), 27, "§8Player: " + targetName);
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        inv.setItem(4, GuiItemFactory.createPlayerHead(targetName, "§b" + targetName, List.of(
+                "§7Group: §f" + group,
+                "§7Suffix: §r" + (suffix.isEmpty() ? "none" : suffix),
+                "§7Track: §f" + (track.isEmpty() ? "none" : track)
         )));
-        player.openInventory(inventory);
+
+        inv.setItem(10, GuiItemFactory.createItem(Material.NAME_TAG, "§aChange Group", Collections.singletonList("§eClick to choose a group.")));
+        inv.setItem(11, GuiItemFactory.createItem(Material.PAPER, "§6Set Suffix", Collections.singletonList("§eClick to type a custom suffix (or 'clear').")));
+        inv.setItem(12, GuiItemFactory.createItem(Material.BOOK, "§dAdd Custom Perm", Collections.singletonList("§eClick to type a permission node.")));
+        inv.setItem(13, GuiItemFactory.createItem(Material.GOLDEN_AXE, "§aPromote", Collections.singletonList("§7Promote along track: §f" + (track.isEmpty() ? "none" : track))));
+        inv.setItem(14, GuiItemFactory.createItem(Material.IRON_AXE, "§eDemote", Collections.singletonList("§7Demote along track: §f" + (track.isEmpty() ? "none" : track))));
+        inv.setItem(16, GuiItemFactory.createItem(Material.GOLD_INGOT, "§aAdd 100 Coins", Collections.singletonList("§eClick to grant +100 coins.")));
+
+        inv.setItem(22, GuiItemFactory.createBackButton("§7Return to players."));
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
     }
 
-    private void openUserGroupSelectionMenu(Player player, String targetName) {
-        Inventory inventory = Bukkit.createInventory(new GroupMenuHolder(targetName, "USER_SET_GROUP"), 54, "§8Assign Group");
-        fillInventoryWithGlass(inventory);
-        int slot = 0;
-        for (String group : groupManager.getGroups()) {
-            if (slot >= 45) {
-                break;
-            }
-            inventory.setItem(slot, createItem(Material.NAME_TAG, "§a" + group, Arrays.asList(
-                    "§7Click to assign this group to " + targetName,
-                    "§7Prefix: §r" + GroupConfig.getGroupPrefix(group)
-            )));
-            slot++;
+    private void openPlayerGroupPicker(Player player, String targetName, int page) {
+        List<String> groups = new ArrayList<>(groupManager.getGroups());
+        groups.sort((a, b) -> Integer.compare(groupManager.getGroupWeight(a), groupManager.getGroupWeight(b)));
+
+        int perPage = GuiItemFactory.CONTENT_SLOTS_54.length;
+        int totalPages = Math.max(1, (int) Math.ceil((double) groups.size() / perPage));
+        int current = Math.max(0, Math.min(page, totalPages - 1));
+
+        Inventory inv = Bukkit.createInventory(new MenuHolder("PLAYER_GROUP_PICK", targetName, current, ""), 54, "§8Set Group: " + targetName);
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        int start = current * perPage;
+        int end = Math.min(groups.size(), start + perPage);
+        for (int i = start; i < end; i++) {
+            String group = groups.get(i);
+            inv.setItem(GuiItemFactory.CONTENT_SLOTS_54[i - start], tagItem(
+                    GuiItemFactory.createItem(Material.NAME_TAG, "§a" + group,
+                            List.of("§7Prefix: §r" + groupManager.groupPrefix(group), "§eClick to assign.")), group));
         }
-        inventory.setItem(49, createItem(Material.ARROW, "§9Back", Collections.singletonList("§7Return to player actions.")));
-        player.openInventory(inventory);
+
+        if (current > 0) inv.setItem(47, GuiItemFactory.createItem(Material.ARROW, "§ePrevious Page", Collections.emptyList()));
+        inv.setItem(49, GuiItemFactory.createBackButton("§7Return to " + targetName + "."));
+        if (current + 1 < totalPages) inv.setItem(51, GuiItemFactory.createItem(Material.ARROW, "§eNext Page", Collections.emptyList()));
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
     }
 
-    private void openUserPermissionSelectionMenu(Player player, String targetName) {
-            openUserPermissionSelectionMenu(player, targetName, 0);
+    private void openTrackDirectory(Player player, int page) {
+        List<String> tracks = new ArrayList<>(groupManager.getTracks());
+        Collections.sort(tracks);
+
+        int perPage = GuiItemFactory.CONTENT_SLOTS_54.length;
+        int totalPages = Math.max(1, (int) Math.ceil((double) tracks.size() / perPage));
+        int current = Math.max(0, Math.min(page, totalPages - 1));
+
+        Inventory inv = Bukkit.createInventory(new MenuHolder("TRACK_DIR", "", current, ""), 54, "§8Tracks");
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        int start = current * perPage;
+        int end = Math.min(tracks.size(), start + perPage);
+        for (int i = start; i < end; i++) {
+            String track = tracks.get(i);
+            inv.setItem(GuiItemFactory.CONTENT_SLOTS_54[i - start], tagItem(
+                    GuiItemFactory.createItem(Material.MAP, "§d" + track, List.of(
+                            "§7Order: §f" + String.join(" -> ", groupManager.getTrackGroups(track)),
+                            "§eClick to manage."
+                    )), track));
         }
 
-        private void openUserPermissionSelectionMenu(Player player, String targetName, int page) {
-            Player target = Bukkit.getPlayerExact(targetName);
-            if (target == null) {
-                player.sendMessage("§cPlayer is no longer online.");
-                return;
-            }
-
-                    // Show plugin folders for user permissions with pagination
-            java.util.Map<String, List<String>> map = gatherPermissionsByPlugin();
-            List<String> keys = new ArrayList<>(map.keySet());
-            Collections.sort(keys);
-
-                    int perPage = 45;
-                    int totalPages = Math.max(1, (int) Math.ceil((double) keys.size() / perPage));
-                    int normalizedPage = Math.max(0, Math.min(page, totalPages - 1));
-
-                    Inventory inventory = Bukkit.createInventory(new GroupMenuHolder(targetName, "USER_PERMS_ROOT", normalizedPage), 54, PLAYER_TITLE);
-                    fillInventoryWithGlass(inventory);
-
-                    int slot = 0;
-                    int start = normalizedPage * perPage;
-                    int end = Math.min(keys.size(), start + perPage);
-                    for (int i = start; i < end; i++) {
-                        if (slot >= 45) break;
-                        String key = keys.get(i);
-                        List<String> list = map.getOrDefault(key, new ArrayList<>());
-                        inventory.setItem(slot, createItem(Material.MAP, "§a" + key, Collections.singletonList("§7Permissions: §r" + list.size())));
-                        slot++;
-                    }
-
-                    if (normalizedPage > 0) {
-                        inventory.setItem(45, createItem(Material.ARROW, "§ePrevious Page", Collections.singletonList("§7Go to previous page.")));
-                    }
-                    inventory.setItem(49, createItem(Material.BOOK, "§eCustom Node", Collections.singletonList("§7Type a custom permission in chat.")));
-                    if (normalizedPage < totalPages - 1) {
-                        inventory.setItem(51, createItem(Material.ARROW, "§eNext Page", Collections.singletonList("§7Go to next page.")));
-                    }
-                    inventory.setItem(53, createItem(Material.ARROW, "§9Back", Collections.singletonList("§7Return to player actions.")));
-                    player.openInventory(inventory);
-                }
-
-        private void openUserPermissionPluginMenu(Player player, String targetName, String pluginKey, int page) {
-                openUserPermissionPluginMenu(player, targetName, pluginKey, page, null);
-            }
-
-            private void openUserPermissionPluginMenu(Player player, String targetName, String pluginKey, int page, String subgroup) {
-                Player target = Bukkit.getPlayerExact(targetName);
-                if (target == null) {
-                    player.sendMessage("§cPlayer is no longer online.");
-                    return;
-                }
-
-                java.util.Map<String, List<String>> map = gatherPermissionsByPlugin();
-                List<String> list = map.getOrDefault(pluginKey, new ArrayList<>());
-
-                int SUBGROUP_THRESHOLD = 500;
-                if (subgroup == null && list.size() > SUBGROUP_THRESHOLD) {
-                    java.util.Map<String, List<String>> subMap = new HashMap<>();
-                    for (String perm : list) {
-                        String[] parts = perm.split("\\.");
-                        String key = parts.length >= 2 ? parts[1] : "misc";
-                        subMap.computeIfAbsent(key, k -> new ArrayList<>()).add(perm);
-                    }
-                    List<String> keys = new ArrayList<>(subMap.keySet());
-                    Collections.sort(keys);
-
-                    int perPage = 45;
-                    int totalPages = Math.max(1, (int) Math.ceil((double) keys.size() / perPage));
-                    int normalizedPage = Math.max(0, Math.min(page, totalPages - 1));
-
-                    Inventory inventory = Bukkit.createInventory(new GroupMenuHolder(targetName, "USER_PERMS_PLUGIN", normalizedPage, pluginKey), 54, PLAYER_TITLE);
-                    fillInventoryWithGlass(inventory);
-
-                    int slot = 0;
-                    int start = normalizedPage * perPage;
-                    int end = Math.min(keys.size(), start + perPage);
-                    for (int i = start; i < end && slot < 45; i++) {
-                        String key = keys.get(i);
-                        List<String> bucket = subMap.getOrDefault(key, new ArrayList<>());
-                        inventory.setItem(slot++, createItem(Material.MAP, "§a" + key, Collections.singletonList("§7Permissions: §r" + bucket.size())));
-                    }
-
-                    if (normalizedPage > 0) {
-                        inventory.setItem(45, createItem(Material.ARROW, "§ePrevious Page", Collections.singletonList("§7Go to previous page.")));
-                    }
-                    inventory.setItem(49, createItem(Material.BOOK, "§eCustom Node", Collections.singletonList("§7Type a custom permission in chat.")));
-                    if (normalizedPage < totalPages - 1) {
-                        inventory.setItem(51, createItem(Material.ARROW, "§eNext Page", Collections.singletonList("§7Go to next page.")));
-                    }
-                    inventory.setItem(53, createItem(Material.ARROW, "§9Back", Collections.singletonList("§7Return to plugin list.")));
-                    player.openInventory(inventory);
-                    return;
-                }
-
-                List<String> displayList;
-                if (subgroup == null) {
-                    displayList = list;
-                } else {
-                    displayList = new ArrayList<>();
-                    for (String perm : list) {
-                        String[] parts = perm.split("\\.");
-                        if (parts.length >= 2 && parts[1].equals(subgroup)) {
-                            displayList.add(perm);
-                        }
-                    }
-                }
-
-                int perPage = 44; // reserve one slot for wildcard
-                int totalPages = Math.max(1, (int) Math.ceil((double) displayList.size() / perPage));
-                int normalizedPage = Math.max(0, Math.min(page, totalPages - 1));
-
-                Inventory inventory = Bukkit.createInventory(new GroupMenuHolder(targetName, "USER_PERMS_PLUGIN", normalizedPage, pluginKey + (subgroup == null ? "" : "|" + subgroup)), 54, PLAYER_TITLE);
-                fillInventoryWithGlass(inventory);
-
-                int slot = 0;
-                // Wildcard entry
-                String wildcard = pluginKey + (subgroup == null ? ".*" : "." + subgroup + ".*");
-                boolean wildcardEnabled = groupManager.getUserPermissions(target).contains(wildcard) || groupManager.getPermissions(groupManager.getGroup(target)).contains(wildcard);
-                inventory.setItem(slot++, createItem(Material.NETHER_STAR, (wildcardEnabled ? "§a" : "§c") + wildcard, Collections.singletonList("§7Toggle all permissions for " + (subgroup == null ? pluginKey : pluginKey + "." + subgroup))));
-
-                int start = normalizedPage * perPage;
-                int end = Math.min(displayList.size(), start + perPage);
-                for (int i = start; i < end && slot < 45; i++) {
-                    String permission = displayList.get(i);
-                    boolean enabled = groupManager.getUserPermissions(target).contains(permission) || groupManager.getPermissions(groupManager.getGroup(target)).contains(permission);
-                    Material material = enabled ? Material.LIME_WOOL : Material.RED_WOOL;
-                    String title = enabled ? "§a" + permission : "§c" + permission;
-                    inventory.setItem(slot++, createItem(material, title, Collections.singletonList("§7Click to toggle this permission for the player.")));
-                }
-
-                if (normalizedPage > 0) {
-                    inventory.setItem(45, createItem(Material.ARROW, "§ePrevious Page", Collections.singletonList("§7Go to previous page.")));
-                }
-                inventory.setItem(49, createItem(Material.BOOK, "§eCustom Node", Collections.singletonList("§7Type a custom permission in chat.")));
-                if (normalizedPage < totalPages - 1) {
-                    inventory.setItem(51, createItem(Material.ARROW, "§eNext Page", Collections.singletonList("§7Go to next page.")));
-                }
-                inventory.setItem(53, createItem(Material.ARROW, "§9Back", Collections.singletonList("§7Return to plugin list.")));
-                player.openInventory(inventory);
-            }
-
-    private void openTrackGroupSelectionMenu(Player player, String track, boolean removeMode) {
-        Inventory inventory = Bukkit.createInventory(new GroupMenuHolder(track, removeMode ? "REMOVE_TRACK_GROUP" : "ADD_TRACK_GROUP"), 54, PLAYER_TITLE);
-        fillInventoryWithGlass(inventory);
-        int slot = 0;
-        List<String> groups = groupManager.getGroups();
-        List<String> trackGroups = groupManager.getTrackGroups(track);
-        for (String group : groups) {
-            if (slot >= 45) {
-                break;
-            }
-            if (removeMode && !trackGroups.contains(group)) {
-                continue;
-            }
-            if (!removeMode && trackGroups.contains(group)) {
-                continue;
-            }
-            inventory.setItem(slot, createItem(Material.NAME_TAG, "§a" + group, Arrays.asList(
-                    "§7Click to " + (removeMode ? "remove from" : "add to") + " track '" + track + "'",
-                    "§7Current parent: §r" + (groupManager.getParentGroup(group).isEmpty() ? "none" : groupManager.getParentGroup(group))
-            )));
-            slot++;
-        }
-        inventory.setItem(49, createItem(Material.ARROW, "§9Back", Collections.singletonList("§7Return to track actions.")));
-        player.openInventory(inventory);
+        inv.setItem(45, GuiItemFactory.createItem(Material.EMERALD, "§aCreate Track", Collections.singletonList("§eClick to type a new track name.")));
+        if (current > 0) inv.setItem(47, GuiItemFactory.createItem(Material.ARROW, "§ePrevious Page", Collections.emptyList()));
+        inv.setItem(49, GuiItemFactory.createBackButton("§7Return to main menu."));
+        if (current + 1 < totalPages) inv.setItem(51, GuiItemFactory.createItem(Material.ARROW, "§eNext Page", Collections.emptyList()));
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
     }
 
-    private void openTrackPlayerSelectionMenu(Player player, String track, boolean promoteMode) {
-        Inventory inventory = Bukkit.createInventory(new GroupMenuHolder(track, promoteMode ? "PROMOTE_PLAYER" : "DEMOTE_PLAYER"), 54, PLAYER_TITLE);
-        fillInventoryWithGlass(inventory);
-        int slot = 0;
-        for (Player online : Bukkit.getOnlinePlayers()) {
-            if (slot >= 45) {
-                break;
-            }
-            String currentGroup = groupManager.getGroup(online);
-            inventory.setItem(slot, createItem(Material.PLAYER_HEAD, "§a" + online.getName(), Arrays.asList(
-                    "§7Click to " + (promoteMode ? "promote" : "demote") + " this player",
-                    "§7Current group: §r" + (currentGroup.isEmpty() ? "none" : currentGroup)
-            )));
-            slot++;
-        }
-        inventory.setItem(49, createItem(Material.ARROW, "§9Back", Collections.singletonList("§7Return to track actions.")));
-        player.openInventory(inventory);
-    }
+    private void openTrackDetail(Player player, String track) {
+        Inventory inv = Bukkit.createInventory(new MenuHolder("TRACK_DETAIL", track, 0, ""), 27, "§8Track: " + track);
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
 
-    private void openPlayerSelectionMenu(Player player, String group, boolean removeMode) {
-        Inventory inventory = Bukkit.createInventory(new GroupMenuHolder(group, removeMode ? "REMOVE_PLAYER" : "ADD_PLAYER"), 54, PLAYER_TITLE);
-        fillInventoryWithGlass(inventory);
-        int slot = 0;
-        for (Player online : Bukkit.getOnlinePlayers()) {
-            if (slot >= 45) {
-                break;
-            }
-            inventory.setItem(slot, createItem(Material.PLAYER_HEAD, "§a" + online.getName(), Arrays.asList(
-                    "§7Click to " + (removeMode ? "remove" : "assign") + " this player",
-                    "§7Current group: §r" + (groupManager.getGroup(online).isEmpty() ? "none" : groupManager.getGroup(online))
-            )));
-            slot++;
-        }
-        inventory.setItem(49, createItem(Material.ARROW, "§9Back", Collections.singletonList("§7Return to group actions.")));
-        player.openInventory(inventory);
-    }
-
-    @EventHandler
-    public void onPlayerChat(AsyncPlayerChatEvent event) {
-        Player player = event.getPlayer();
-        UUID uuid = player.getUniqueId();
-        PendingInput input = pendingInput.remove(uuid);
-        if (input == null) {
-            return;
-        }
-
-        event.setCancelled(true);
-        String message = event.getMessage().trim();
-        if (message.equalsIgnoreCase("cancel")) {
-            Bukkit.getScheduler().runTask(BadApple.getPlugin(BadApple.class), () -> player.sendMessage("§cCancelled."));
-            return;
-        }
-
-        String groupName = input.groupName;
-        Bukkit.getScheduler().runTask(BadApple.getPlugin(BadApple.class), () -> {
-            switch (input.type) {
-                case CREATE_GROUP:
-                    if (groupManager.groupExists(message)) {
-                        player.sendMessage("§cGroup '" + message + "' already exists.");
-                        return;
-                    }
-                    groupManager.createGroup(message);
-                    selectedGroup.put(uuid, message);
-                    player.sendMessage("§aCreated group '" + message + "'.");
-                    openGroupActionMenu(player, message);
-                    break;
-                case RENAME_GROUP:
-                    if (groupName == null || groupName.isEmpty()) {
-                        player.sendMessage("§cNo group selected.");
-                        return;
-                    }
-                    if (groupManager.groupExists(message)) {
-                        player.sendMessage("§cGroup '" + message + "' already exists.");
-                        return;
-                    }
-                    groupManager.renameGroup(groupName, message);
-                    selectedGroup.put(uuid, message);
-                    player.sendMessage("§aRenamed group to '" + message + "'.");
-                    openGroupActionMenu(player, message);
-                    break;
-                case SET_PREFIX:
-                    if (groupName == null || groupName.isEmpty()) {
-                        player.sendMessage("§cNo group selected.");
-                        return;
-                    }
-                    groupManager.setGroupPrefix(groupName, message);
-                    groupManager.TabManager();
-                    player.sendMessage("§aUpdated prefix for '" + groupName + "'.");
-                    openGroupActionMenu(player, groupName);
-                    break;
-                case SET_WEIGHT:
-                    if (groupName == null || groupName.isEmpty()) {
-                        player.sendMessage("§cNo group selected.");
-                        return;
-                    }
-                    try {
-                        int weight = Integer.parseInt(message);
-                        groupManager.setGroupWeight(groupName, weight);
-                        groupManager.TabManager();
-                        player.sendMessage("§aUpdated weight for '" + groupName + "' to " + weight + ".");
-                        openGroupActionMenu(player, groupName);
-                    } catch (NumberFormatException e) {
-                        player.sendMessage("§cWeight must be a number.");
-                    }
-                    break;
-                case CREATE_TRACK:
-                    if (message.isEmpty()) {
-                        player.sendMessage("§cTrack name cannot be empty.");
-                        return;
-                    }
-                    if (groupManager.getTracks().contains(message)) {
-                        player.sendMessage("§cTrack '" + message + "' already exists.");
-                        return;
-                    }
-                    groupManager.createTrack(message, new ArrayList<>());
-                    selectedTrack.put(uuid, message);
-                    player.sendMessage("§aCreated track '" + message + "'.");
-                    openTrackActionMenu(player, message);
-                    break;
-                case ADD_TO_TRACK:
-                    if (groupName == null || groupName.isEmpty()) {
-                        player.sendMessage("§cNo track selected.");
-                        return;
-                    }
-                    if (!groupManager.groupExists(message)) {
-                        player.sendMessage("§cGroup '" + message + "' does not exist.");
-                        return;
-                    }
-                    groupManager.addGroupToTrack(groupName, message);
-                    player.sendMessage("§aAdded group '" + message + "' to track '" + groupName + "'.");
-                    openTrackActionMenu(player, groupName);
-                    break;
-                case REMOVE_FROM_TRACK:
-                    if (groupName == null || groupName.isEmpty()) {
-                        player.sendMessage("§cNo track selected.");
-                        return;
-                    }
-                    if (!groupManager.groupExists(message)) {
-                        player.sendMessage("§cGroup '" + message + "' does not exist.");
-                        return;
-                    }
-                    groupManager.removeGroupFromTrack(groupName, message);
-                    player.sendMessage("§aRemoved group '" + message + "' from track '" + groupName + "'.");
-                    openTrackActionMenu(player, groupName);
-                    break;
-                case CUSTOM_PERMISSION:
-                    if (groupName == null || groupName.isEmpty()) {
-                        player.sendMessage("§cNo group selected.");
-                        return;
-                    }
-                    groupManager.addPermission(groupName, message);
-                    player.sendMessage("§aAdded permission '" + message + "' to group '" + groupName + "'.");
-                    openPermissionMenu(player, groupName);
-                    break;
-                case SET_USER_SUFFIX:
-                    Player targetForSuffix = Bukkit.getPlayerExact(groupName);
-                    if (targetForSuffix == null) {
-                        player.sendMessage("§cPlayer is no longer online.");
-                        return;
-                    }
-                    if (message.equalsIgnoreCase("clear") || message.equalsIgnoreCase("remove") || message.isEmpty()) {
-                        groupManager.setUserSuffix(targetForSuffix, "");
-                        groupManager.TabManager();
-                        player.sendMessage("§aCleared suffix for '" + targetForSuffix.getName() + "'.");
-                    } else {
-                        groupManager.setUserSuffix(targetForSuffix, message);
-                        groupManager.TabManager();
-                        player.sendMessage("§aUpdated suffix for '" + targetForSuffix.getName() + "' to '" + message + "'.");
-                    }
-                    openPlayerActionMenu(player, targetForSuffix.getName());
-                    break;
-                case ADD_USER_PERMISSION:
-                    Player targetForPermission = Bukkit.getPlayerExact(groupName);
-                    if (targetForPermission == null) {
-                        player.sendMessage("§cPlayer is no longer online.");
-                        return;
-                    }
-                    groupManager.addUserPermission(targetForPermission, message);
-                    PermissionManager.applyGroupPermissions(targetForPermission);
-                    player.sendMessage("§aAdded custom permission '" + message + "' to '" + targetForPermission.getName() + "'.");
-                    openPlayerActionMenu(player, targetForPermission.getName());
-                    break;
-                default:
-                    break;
-            }
-        });
+        inv.setItem(4, GuiItemFactory.createItem(Material.MAP, "§d" + track,
+                Collections.singletonList("§7Order: §f" + String.join(" -> ", groupManager.getTrackGroups(track)))));
+        inv.setItem(11, GuiItemFactory.createItem(Material.GREEN_WOOL, "§aAdd Group",
+                Collections.singletonList("§eClick to type a group name to append.")));
+        inv.setItem(15, GuiItemFactory.createItem(Material.RED_WOOL, "§cRemove Group",
+                Collections.singletonList("§eClick to type a group name to remove.")));
+        inv.setItem(22, GuiItemFactory.createBackButton("§7Return to tracks."));
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
     }
 
     @EventHandler
     public void onInventoryClick(InventoryClickEvent event) {
-        if (!(event.getWhoClicked() instanceof Player)) {
-            return;
-        }
-
-        if (!(event.getInventory().getHolder() instanceof GroupMenuHolder)) {
-            return;
-        }
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        Inventory top = event.getView().getTopInventory();
+        if (!(top.getHolder() instanceof MenuHolder holder)) return;
 
         event.setCancelled(true);
+        if (event.getClickedInventory() != top) return;
 
-        Player player = (Player) event.getWhoClicked();
         ItemStack item = event.getCurrentItem();
-        if (item == null || item.getType() == Material.AIR) {
-            return;
-        }
-        // Ignore clicks on filler glass panes to avoid accidental actions
-        if (item.getType() == FILLER_MATERIAL) {
-            return;
-        }
+        if (item == null || item.getType() == Material.AIR) return;
 
-        GroupMenuHolder holder = (GroupMenuHolder) event.getInventory().getHolder();
-        String displayName = item.hasItemMeta() && item.getItemMeta().hasDisplayName() ? item.getItemMeta().getDisplayName() : "";
+        int slot = event.getSlot();
+        String val = readTag(item);
 
-        if (event.getView().getTitle().equals(MAIN_TITLE)) {
-            if (displayName.contains("Create Group")) {
-                pendingInput.put(player.getUniqueId(), new PendingInput(null, PendingAction.CREATE_GROUP));
-                player.closeInventory();
-                player.sendMessage("§aType the new group name in chat. Type §c'cancel'§a to cancel.");
-                return;
+        switch (holder.mode) {
+            case "MAIN" -> {
+                switch (slot) {
+                    case 10 -> openGroupDirectory(player, 0);
+                    case 12 -> openPlayerDirectory(player, 0);
+                    case 14 -> openTrackDirectory(player, 0);
+                    case 16 -> cosmeticsCommand.openMenu(player);
+                    case 22 -> player.closeInventory();
+                    default -> { }
+                }
             }
-            if (displayName.contains("Track Manager")) {
-                openTrackMenu(player);
-                return;
+            case "GROUP_DIR" -> {
+                if (slot == 45) prompt(player, InputType.CREATE_GROUP, "", "§eType the new group name in chat (or 'cancel'):");
+                else if (slot == 47 && holder.page > 0) openGroupDirectory(player, holder.page - 1);
+                else if (slot == 49) openMainMenu(player);
+                else if (slot == 51) openGroupDirectory(player, holder.page + 1);
+                else if (slot == 53) player.closeInventory();
+                else if (!val.isEmpty()) openGroupDetail(player, val);
             }
-            if (displayName.contains("Groups")) {
-                openGroupDirectoryMenu(player);
-                return;
+            case "GROUP_DETAIL" -> {
+                String group = holder.target;
+                switch (slot) {
+                    case 10 -> prompt(player, InputType.RENAME_GROUP, group, "§eType the new name for §f" + group + "§e (or 'cancel'):");
+                    case 11 -> prompt(player, InputType.SET_PREFIX, group, "§eType the new prefix for §f" + group + "§e (supports & colors, or 'cancel'):");
+                    case 12 -> prompt(player, InputType.SET_WEIGHT, group, "§eType the integer weight for §f" + group + "§e (or 'cancel'):");
+                    case 13 -> prompt(player, InputType.SET_PARENT, group, "§eType the parent group for §f" + group + "§e (or 'none'/'cancel'):");
+                    case 14 -> openPermissionFolders(player, group, 0);
+                    case 15 -> openAssignPlayerMenu(player, group, 0);
+                    case 16 -> openConfirmDeleteGroup(player, group);
+                    case 22 -> openGroupDirectory(player, 0);
+                    default -> { }
+                }
             }
-            if (displayName.contains("Players")) {
-                openPlayerManagementMenu(player);
-                return;
+            case "CONFIRM_DELETE" -> {
+                if (slot == 11) {
+                    groupManager.deleteGroup(holder.target);
+                    groupManager.refreshOnlineMembers();
+                    player.sendMessage("§cDeleted group §f" + holder.target + "§c.");
+                    openGroupDirectory(player, 0);
+                } else if (slot == 15) {
+                    openGroupDetail(player, holder.target);
+                }
             }
-            if (displayName.contains("Cosmetics")) {
-                new CosmeticsCommand().openMenu(player);
-                return;
+            case "ASSIGN_PLAYER" -> {
+                if (slot == 47 && holder.page > 0) openAssignPlayerMenu(player, holder.target, holder.page - 1);
+                else if (slot == 49) openGroupDetail(player, holder.target);
+                else if (slot == 51) openAssignPlayerMenu(player, holder.target, holder.page + 1);
+                else if (!val.isEmpty()) {
+                    Player target = Bukkit.getPlayerExact(val);
+                    if (target != null) {
+                        groupManager.setGroup(target, holder.target);
+                        PermissionManager.applyGroupPermissions(target);
+                        groupManager.TabManager();
+                        player.sendMessage("§aAssigned §f" + target.getName() + "§a to §f" + holder.target + "§a.");
+                    }
+                    openAssignPlayerMenu(player, holder.target, holder.page);
+                }
             }
-            if (displayName.contains("Refresh")) {
-                            // Re-apply permissions and tablists for all online players so no relog required
+            case "PERM_FOLDERS" -> {
+                if (slot == 45) prompt(player, InputType.ADD_GROUP_PERM, holder.target, "§eType the permission node to add to §f" + holder.target + "§e:");
+                else if (slot == 47 && holder.page > 0) openPermissionFolders(player, holder.target, holder.page - 1);
+                else if (slot == 49) openGroupDetail(player, holder.target);
+                else if (slot == 51) openPermissionFolders(player, holder.target, holder.page + 1);
+                else if (!val.isEmpty()) openPermissionNodes(player, holder.target, val, 0);
+            }
+            case "PERM_NODES" -> {
+                if (slot == 47 && holder.page > 0) openPermissionNodes(player, holder.target, holder.extra, holder.page - 1);
+                else if (slot == 49) openPermissionFolders(player, holder.target, 0);
+                else if (slot == 51) openPermissionNodes(player, holder.target, holder.extra, holder.page + 1);
+                else if (!val.isEmpty()) {
+                    if (GroupConfig.getPermissions(holder.target).contains(val)) {
+                        groupManager.removePermission(holder.target, val);
+                        player.sendMessage("§cRemoved §f" + val + "§c from §f" + holder.target + "§c.");
+                    } else {
+                        groupManager.addPermission(holder.target, val);
+                        player.sendMessage("§aAdded §f" + val + "§a to §f" + holder.target + "§a.");
+                    }
+                    groupManager.refreshOnlineMembers();
+                    openPermissionNodes(player, holder.target, holder.extra, holder.page);
+                }
+            }
+            case "PLAYER_DIR" -> {
+                if (slot == 47 && holder.page > 0) openPlayerDirectory(player, holder.page - 1);
+                else if (slot == 49) openMainMenu(player);
+                else if (slot == 51) openPlayerDirectory(player, holder.page + 1);
+                else if (!val.isEmpty()) openPlayerActionMenu(player, val);
+            }
+            case "PLAYER_DETAIL" -> {
+                String targetName = holder.target;
+                Player target = Bukkit.getPlayerExact(targetName);
+                switch (slot) {
+                    case 10 -> openPlayerGroupPicker(player, targetName, 0);
+                    case 11 -> prompt(player, InputType.SET_SUFFIX, targetName, "§eType suffix for §f" + targetName + "§e (or 'clear'/'cancel'):");
+                    case 12 -> prompt(player, InputType.ADD_USER_PERM, targetName, "§eType permission node for §f" + targetName + "§e:");
+                    case 13 -> {
+                        if (target != null) {
+                            String track = groupManager.getTrackForGroup(groupManager.getGroup(target));
+                            if (track.isEmpty()) player.sendMessage("§cPlayer's current group is not on a track.");
+                            else { groupManager.promotePlayer(target, track); player.sendMessage("§aPromoted §f" + target.getName() + "§a."); }
+                        }
+                        openPlayerActionMenu(player, targetName);
+                    }
+                    case 14 -> {
+                        if (target != null) {
+                            String track = groupManager.getTrackForGroup(groupManager.getGroup(target));
+                            if (track.isEmpty()) player.sendMessage("§cPlayer's current group is not on a track.");
+                            else { groupManager.demotePlayer(target, track); player.sendMessage("§eDemoted §f" + target.getName() + "§e."); }
+                        }
+                        openPlayerActionMenu(player, targetName);
+                    }
+                    case 16 -> {
+                        if (target != null) {
+                            groupManager.addCoins(target, 100);
                             groupManager.TabManager();
-                            for (Player p : Bukkit.getOnlinePlayers()) {
-                                PermissionManager.applyGroupPermissions(p);
-                            }
-                            player.sendMessage("§aRefreshed permissions and tablists for online players.");
-                            openMainMenu(player);
-                            return;
+                            player.sendMessage("§aAdded 100 coins to §f" + target.getName() + "§a.");
                         }
-            if (displayName.startsWith("§aSelected:")) {
-                String selected = selectedGroup.get(player.getUniqueId());
-                if (selected != null) {
-                    openGroupActionMenu(player, selected);
-                }
-            }
-            return;
-        }
-
-        if (event.getView().getTitle().equals("§8Group Directory")) {
-            if (displayName.contains("Back")) {
-                openMainMenu(player);
-                return;
-            }
-            if (displayName.startsWith("§a")) {
-                String groupName = displayName.replace("§a", "");
-                selectedGroup.put(player.getUniqueId(), groupName);
-                openGroupActionMenu(player, groupName);
-                return;
-            }
-        }
-
-        if (event.getView().getTitle().equals(GROUP_ACTION_TITLE)) {
-            String groupName = holder.groupName;
-            if (displayName.contains("Back")) {
-                openMainMenu(player);
-                return;
-            }
-            if (displayName.contains("Rename Group")) {
-                pendingInput.put(player.getUniqueId(), new PendingInput(groupName, PendingAction.RENAME_GROUP));
-                player.closeInventory();
-                player.sendMessage("§aType the new group name in chat. Type §c'cancel'§a to cancel.");
-                return;
-            }
-            if (displayName.contains("Set Prefix")) {
-                pendingInput.put(player.getUniqueId(), new PendingInput(groupName, PendingAction.SET_PREFIX));
-                player.closeInventory();
-                player.sendMessage("§aType the new prefix in chat. Example: §7[Admin] §r. Type §c'cancel'§a to cancel.");
-                return;
-            }
-            if (displayName.contains("Set Weight")) {
-                pendingInput.put(player.getUniqueId(), new PendingInput(groupName, PendingAction.SET_WEIGHT));
-                player.closeInventory();
-                player.sendMessage("§aType the group weight in chat. Lower numbers appear higher in the tablist. Type §c'cancel'§a to cancel.");
-                return;
-            }
-            if (displayName.contains("Toggle Permissions")) {
-                openPermissionMenu(player, groupName);
-                return;
-            }
-            if (displayName.contains("Assign User")) {
-                openPlayerSelectionMenu(player, groupName, false);
-                return;
-            }
-            if (displayName.contains("Remove User")) {
-                openPlayerSelectionMenu(player, groupName, true);
-                return;
-            }
-            if (displayName.contains("Delete Group")) {
-                groupManager.deleteGroup(groupName);
-                selectedGroup.remove(player.getUniqueId());
-                player.sendMessage("§aDeleted group '" + groupName + "'.");
-                openMainMenu(player);
-                return;
-            }
-            return;
-        }
-
-        if (event.getView().getTitle().equals(TRACK_TITLE)) {
-            if (displayName.contains("Back")) {
-                openMainMenu(player);
-                return;
-            }
-            if (displayName.contains("Create Track")) {
-                pendingInput.put(player.getUniqueId(), new PendingInput(null, PendingAction.CREATE_TRACK));
-                player.closeInventory();
-                player.sendMessage("§aType the new track name in chat. Type §c'cancel'§a to cancel.");
-                return;
-            }
-            if (displayName.startsWith("§a") && !displayName.startsWith("§aTrack")) {
-                String track = displayName.replace("§a", "");
-                selectedTrack.put(player.getUniqueId(), track);
-                openTrackActionMenu(player, track);
-                return;
-            }
-            return;
-        }
-
-        if (event.getView().getTitle().equals(TRACK_ACTION_TITLE)) {
-            String trackName = holder.groupName;
-            if (displayName.contains("Back")) {
-                openTrackMenu(player);
-                return;
-            }
-            if (displayName.contains("Add Group To Track")) {
-                openTrackGroupSelectionMenu(player, trackName, false);
-                return;
-            }
-            if (displayName.contains("Remove Group From Track")) {
-                openTrackGroupSelectionMenu(player, trackName, true);
-                return;
-            }
-            if (displayName.contains("Promote Player")) {
-                openTrackPlayerSelectionMenu(player, trackName, true);
-                return;
-            }
-            if (displayName.contains("Demote Player")) {
-                openTrackPlayerSelectionMenu(player, trackName, false);
-                return;
-            }
-            return;
-        }
-
-        if (event.getView().getTitle().equals(PERMISSION_TITLE)) {
-            String groupName = holder.groupName;
-            String mode = holder.mode;
-            int currentPage = (holder instanceof GroupMenuHolder) ? ((GroupMenuHolder) holder).page : 0;
-            String sub = (holder instanceof GroupMenuHolder) ? ((GroupMenuHolder) holder).subKey : null;
-
-            if ("PERMISSIONS_ROOT".equals(mode)) {
-                if (displayName.contains("Back")) {
-                    openGroupActionMenu(player, groupName);
-                    return;
-                }
-                if (displayName.contains("Custom Node")) {
-                    pendingInput.put(player.getUniqueId(), new PendingInput(groupName, PendingAction.CUSTOM_PERMISSION));
-                    player.closeInventory();
-                    player.sendMessage("§aType a custom permission node in chat. Type §c'cancel'§a to cancel.");
-                    return;
-                }
-                // Only open a plugin folder when clicking the folder item (MAP)
-                if (item.getType() == Material.MAP && displayName.startsWith("§a")) {
-                    String pluginKey = displayName.replace("§a", "");
-                    openPermissionPluginMenu(player, groupName, pluginKey, 0);
-                    return;
-                }
-                return;
-            }
-
-            if ("PERMISSIONS_PLUGIN".equals(mode)) {
-                // sub contains pluginKey[|subgroup]
-                String pluginKey = sub;
-                String pluginKeyOnly = pluginKey == null ? null : (pluginKey.contains("|") ? pluginKey.split("\\|", 2)[0] : pluginKey);
-                String subgroup = pluginKey == null ? null : (pluginKey.contains("|") ? pluginKey.split("\\|", 2)[1] : null);
-
-                if (displayName.contains("Back")) {
-                    openPermissionMenu(player, groupName);
-                    return;
-                }
-                if (displayName.contains("Custom Node")) {
-                    pendingInput.put(player.getUniqueId(), new PendingInput(groupName, PendingAction.CUSTOM_PERMISSION));
-                    player.closeInventory();
-                    player.sendMessage("§aType a custom permission node in chat. Type §c'cancel'§a to cancel.");
-                    return;
-                }
-
-                // If this plugin shows subgroups first, clicking a subgroup name opens its perms
-                // Require MAP item to navigate into subgroup (avoid wool/glass causing navigation)
-                if (item.getType() == Material.MAP && displayName.startsWith("§a") && subgroup == null) {
-                    String clicked = displayName.replace("§a", "");
-                    openPermissionPluginMenu(player, groupName, pluginKeyOnly, 0, clicked);
-                    return;
-                }
-
-                if (displayName.contains("Previous Page")) {
-                    openPermissionPluginMenu(player, groupName, pluginKeyOnly, currentPage - 1, subgroup);
-                    return;
-                }
-                if (displayName.contains("Next Page")) {
-                    openPermissionPluginMenu(player, groupName, pluginKeyOnly, currentPage + 1, subgroup);
-                    return;
-                }
-
-                // Wildcard toggle: only when clicking the NETHER_STAR
-                if (item.getType() == Material.NETHER_STAR && displayName.contains(".*")) {
-                    String wildcard = displayName.replace("§a", "").replace("§c", "");
-                    if (groupManager.getPermissions(groupName).contains(wildcard)) {
-                        groupManager.removePermission(groupName, wildcard);
-                    } else {
-                        groupManager.addPermission(groupName, wildcard);
+                        openPlayerActionMenu(player, targetName);
                     }
-
-                    groupManager.TabManager();
-                    for (Player p : Bukkit.getOnlinePlayers()) {
-                        if (groupName.equalsIgnoreCase(groupManager.getGroup(p))) {
-                            PermissionManager.applyGroupPermissions(p);
-                        }
-                    }
-                    openPermissionPluginMenu(player, groupName, pluginKeyOnly, currentPage, subgroup);
-                    return;
+                    case 22 -> openPlayerDirectory(player, 0);
+                    default -> { }
                 }
-
-                // Otherwise treat as permission toggle
-                String permission = displayName.replace("§a", "").replace("§c", "");
-                if (groupManager.getPermissions(groupName).contains(permission)) {
-                    groupManager.removePermission(groupName, permission);
-                } else {
-                    groupManager.addPermission(groupName, permission);
-                }
-
-                groupManager.TabManager();
-                for (Player p : Bukkit.getOnlinePlayers()) {
-                    if (groupName.equalsIgnoreCase(groupManager.getGroup(p))) {
-                        PermissionManager.applyGroupPermissions(p);
-                    }
-                }
-                openPermissionPluginMenu(player, groupName, pluginKeyOnly, currentPage, subgroup);
-                return;
             }
-                        }
-
-        if (event.getView().getTitle().equals(PLAYER_TITLE)) {
-            String groupName = holder.groupName;
-            if (displayName.contains("Back")) {
-                if ("ADD_TRACK_GROUP".equals(holder.mode) || "REMOVE_TRACK_GROUP".equals(holder.mode) || "PROMOTE_PLAYER".equals(holder.mode) || "DEMOTE_PLAYER".equals(holder.mode)) {
-                    String track = selectedTrack.get(player.getUniqueId());
-                    if (track != null) {
-                        openTrackActionMenu(player, track);
-                        return;
-                    }
-                }
-                if ("USER_SET_GROUP".equals(holder.mode)) {
-                    Player target = Bukkit.getPlayerExact(groupName);
+            case "PLAYER_GROUP_PICK" -> {
+                if (slot == 47 && holder.page > 0) openPlayerGroupPicker(player, holder.target, holder.page - 1);
+                else if (slot == 49) openPlayerActionMenu(player, holder.target);
+                else if (slot == 51) openPlayerGroupPicker(player, holder.target, holder.page + 1);
+                else if (!val.isEmpty()) {
+                    Player target = Bukkit.getPlayerExact(holder.target);
                     if (target != null) {
-                        openPlayerActionMenu(player, target.getName());
-                        return;
-                    }
-                }
-                if ("USER_TOGGLE_PERMISSION".equals(holder.mode) || "USER_PERMS_ROOT".equals(holder.mode) || "USER_PERMS_PLUGIN".equals(holder.mode)) {
-                    Player target = Bukkit.getPlayerExact(groupName);
-                    if (target != null) {
-                        openPlayerActionMenu(player, target.getName());
-                        return;
-                    }
-                }
-                openGroupActionMenu(player, groupName);
-                return;
-            }
-
-            if ("ADD_TRACK_GROUP".equals(holder.mode) || "REMOVE_TRACK_GROUP".equals(holder.mode)) {
-                String clickedGroup = displayName.replace("§a", "");
-                if (groupManager.groupExists(clickedGroup)) {
-                    if ("ADD_TRACK_GROUP".equals(holder.mode)) {
-                        groupManager.addGroupToTrack(groupName, clickedGroup);
-                        player.sendMessage("§aAdded group '" + clickedGroup + "' to track '" + groupName + "'.");
-                    } else {
-                        groupManager.removeGroupFromTrack(groupName, clickedGroup);
-                        player.sendMessage("§aRemoved group '" + clickedGroup + "' from track '" + groupName + "'.");
-                    }
-                    groupManager.TabManager();
-                    openTrackActionMenu(player, groupName);
-                }
-                return;
-            }
-
-            if ("USER_SET_GROUP".equals(holder.mode)) {
-                String clickedGroup = displayName.replace("§a", "");
-                if (groupManager.groupExists(clickedGroup)) {
-                    Player target = Bukkit.getPlayerExact(groupName);
-                    if (target != null) {
-                        groupManager.setGroup(target, clickedGroup);
+                        groupManager.setGroup(target, val);
                         PermissionManager.applyGroupPermissions(target);
-                        player.sendMessage("§aAssigned '" + target.getName() + "' to group '" + clickedGroup + "'.");
                         groupManager.TabManager();
-                        openPlayerActionMenu(player, target.getName());
+                        player.sendMessage("§aSet §f" + target.getName() + "§a's group to §f" + val + "§a.");
                     }
+                    openPlayerActionMenu(player, holder.target);
                 }
-                return;
             }
-
-            if ("USER_PERMS_ROOT".equals(holder.mode)) {
-                if (displayName.contains("Back")) {
-                    openPlayerActionMenu(player, groupName);
-                    return;
-                }
-                if (displayName.contains("Custom Node")) {
-                    pendingInput.put(player.getUniqueId(), new PendingInput(groupName, PendingAction.ADD_USER_PERMISSION));
-                    player.closeInventory();
-                    player.sendMessage("§aType a custom permission node in chat. Type §c'cancel'§a to cancel.");
-                    return;
-                }
-                // Only open plugin folder when clicking the folder item (MAP)
-                if (item.getType() == Material.MAP && displayName.startsWith("§a")) {
-                    String pluginKey = displayName.replace("§a", "");
-                    openUserPermissionPluginMenu(player, groupName, pluginKey, 0);
-                    return;
-                }
-                return;
+            case "TRACK_DIR" -> {
+                if (slot == 45) prompt(player, InputType.CREATE_TRACK, "", "§eType the new track name in chat (or 'cancel'):");
+                else if (slot == 47 && holder.page > 0) openTrackDirectory(player, holder.page - 1);
+                else if (slot == 49) openMainMenu(player);
+                else if (slot == 51) openTrackDirectory(player, holder.page + 1);
+                else if (!val.isEmpty()) openTrackDetail(player, val);
             }
-
-            if ("USER_PERMS_PLUGIN".equals(holder.mode)) {
-                int currentPage = (holder instanceof GroupMenuHolder) ? ((GroupMenuHolder) holder).page : 0;
-                String pluginKey = (holder instanceof GroupMenuHolder) ? ((GroupMenuHolder) holder).subKey : null;
-                            // pluginKey may be pluginKey or pluginKey|subgroup
-                            String pluginKeyOnly = pluginKey == null ? null : (pluginKey.contains("|") ? pluginKey.split("\\|", 2)[0] : pluginKey);
-                            String subgroup = pluginKey == null ? null : (pluginKey.contains("|") ? pluginKey.split("\\|", 2)[1] : null);
-
-                            if (displayName.contains("Back")) {
-                                openUserPermissionSelectionMenu(player, groupName);
-                    return;
-                }
-                            if (displayName.contains("Previous Page")) {
-                                openUserPermissionPluginMenu(player, groupName, pluginKeyOnly, currentPage - 1, subgroup);
-                                return;
-                            }
-                            if (displayName.contains("Next Page")) {
-                                openUserPermissionPluginMenu(player, groupName, pluginKeyOnly, currentPage + 1, subgroup);
-                                return;
-                            }
-
-                            // If showing subgroups, clicking subgroup opens perms (require MAP)
-                            if (item.getType() == Material.MAP && displayName.startsWith("§a") && subgroup == null) {
-                                String clicked = displayName.replace("§a", "");
-                                openUserPermissionPluginMenu(player, groupName, pluginKeyOnly, 0, clicked);
-                                return;
-                            }
-
-                            // Wildcard toggle (only when clicking NETHER_STAR)
-                            if (item.getType() == Material.NETHER_STAR && displayName.contains(".*")) {
-                                String wildcard = displayName.replace("§a", "").replace("§c", "");
-                                Player target = Bukkit.getPlayerExact(groupName);
-                                if (target != null) {
-                                    if (groupManager.getUserPermissions(target).contains(wildcard)) {
-                                        groupManager.removeUserPermission(target, wildcard);
-                                        player.sendMessage("§aRemoved custom permission '" + wildcard + "' from '" + target.getName() + "'.");
-                                    } else {
-                                        groupManager.addUserPermission(target, wildcard);
-                                        player.sendMessage("§aAdded custom permission '" + wildcard + "' to '" + target.getName() + "'.");
-                                    }
-                                    PermissionManager.applyGroupPermissions(target);
-                                    openUserPermissionPluginMenu(player, target.getName(), pluginKeyOnly, currentPage, subgroup);
-                                }
-                                return;
-                            }
-
-                            String permission = displayName.replace("§a", "").replace("§c", "");
-                            Player target = Bukkit.getPlayerExact(groupName);
-                            if (target != null) {
-                                if (groupManager.getUserPermissions(target).contains(permission)) {
-                                    groupManager.removeUserPermission(target, permission);
-                                    player.sendMessage("§aRemoved custom permission '" + permission + "' from '" + target.getName() + "'.");
-                                } else {
-                                    groupManager.addUserPermission(target, permission);
-                                    player.sendMessage("§aAdded custom permission '" + permission + "' to '" + target.getName() + "'.");
-                                }
-                                PermissionManager.applyGroupPermissions(target);
-                                openUserPermissionPluginMenu(player, target.getName(), pluginKeyOnly, currentPage, subgroup);
-                            }
-                            return;
-                        }
-
-            Player target = Bukkit.getPlayerExact(displayName.replace("§a", ""));
-            if (target != null) {
-                if ("REMOVE_PLAYER".equals(holder.mode)) {
-                    groupManager.setGroup(target, "");
-                    player.sendMessage("§aRemoved '" + target.getName() + "' from their group.");
-                } else if ("PROMOTE_PLAYER".equals(holder.mode)) {
-                    groupManager.promotePlayer(target, groupName);
-                    player.sendMessage("§aPromoted '" + target.getName() + "' along track '" + groupName + "'.");
-                } else if ("DEMOTE_PLAYER".equals(holder.mode)) {
-                    groupManager.demotePlayer(target, groupName);
-                    player.sendMessage("§aDemoted '" + target.getName() + "' along track '" + groupName + "'.");
-                } else {
-                    groupManager.setGroup(target, groupName);
-                    player.sendMessage("§aAssigned '" + target.getName() + "' to group '" + groupName + "'.");
-                }
-                groupManager.TabManager();
-                if ("REMOVE_PLAYER".equals(holder.mode) || "PROMOTE_PLAYER".equals(holder.mode) || "DEMOTE_PLAYER".equals(holder.mode)) {
-                    String track = selectedTrack.get(player.getUniqueId());
-                    if (track != null) {
-                        openTrackActionMenu(player, track);
-                        return;
-                    }
-                }
-                openGroupActionMenu(player, groupName);
+            case "TRACK_DETAIL" -> {
+                if (slot == 11) prompt(player, InputType.TRACK_ADD_GROUP, holder.target, "§eType group name to add to §f" + holder.target + "§e:");
+                else if (slot == 15) prompt(player, InputType.TRACK_REMOVE_GROUP, holder.target, "§eType group name to remove from §f" + holder.target + "§e:");
+                else if (slot == 22) openTrackDirectory(player, 0);
             }
+            default -> { }
         }
+    }
 
-        if (event.getView().getTitle().equals("§8Players")) {
-            if (displayName.contains("Back")) {
-                openMainMenu(player);
-                return;
-            }
-            if (displayName.startsWith("§a")) {
-                String targetName = displayName.replace("§a", "");
-                openPlayerActionMenu(player, targetName);
-                return;
-            }
-        }
+    @EventHandler
+    public void onChat(AsyncPlayerChatEvent event) {
+        Player player = event.getPlayer();
+        PendingInput pending = PENDING_INPUT.remove(player.getUniqueId());
+        if (pending == null) return;
 
-        if (event.getView().getTitle().equals("§8Player Controls")) {
-            String targetName = holder.groupName;
-            if (displayName.contains("Back")) {
-                openPlayerManagementMenu(player);
-                return;
-            }
-            if (displayName.contains("Set Group")) {
-                openUserGroupSelectionMenu(player, targetName);
-                return;
-            }
-            if (displayName.contains("Set Suffix")) {
-                pendingInput.put(player.getUniqueId(), new PendingInput(targetName, PendingAction.SET_USER_SUFFIX));
-                player.closeInventory();
-                player.sendMessage("§aType the player's suffix in chat. Use plain text like '§7VIP§a'. Type §c'clear'§a or §c'cancel'§a to remove it.");
-                return;
-            }
-            if (displayName.contains("Clear Suffix")) {
-                Player target = Bukkit.getPlayerExact(targetName);
-                if (target != null) {
-                    groupManager.setUserSuffix(target, "");
-                    groupManager.TabManager();
-                    player.sendMessage("§aCleared suffix for '" + target.getName() + "'.");
-                    openPlayerActionMenu(player, target.getName());
-                }
-                return;
-            }
-            if (displayName.contains("Toggle Permissions")) {
-                openUserPermissionSelectionMenu(player, targetName);
-                return;
-            }
-            if (displayName.contains("View Group Settings")) {
-                Player target = Bukkit.getPlayerExact(targetName);
-                if (target != null) {
-                    String group = groupManager.getGroup(target);
-                    if (!group.isEmpty()) {
-                        selectedGroup.put(player.getUniqueId(), group);
-                        openGroupActionMenu(player, group);
-                        return;
-                    }
-                    player.sendMessage("§cThis player has no group assigned.");
-                }
-                return;
-            }
-            if (displayName.contains("Open Punish Menu")) {
-                new PunishMenuCommand().openPlayerMenu(player, targetName);
-                return;
-            }
-        }
-
-        if (event.getView().getTitle().equals("§8Assign Group")) {
-            String targetName = holder.groupName;
-            if (displayName.contains("Back")) {
-                if (targetName != null && !targetName.isEmpty()) {
-                    openPlayerActionMenu(player, targetName);
-                }
-                return;
-            }
-
-            if (displayName.startsWith("§a")) {
-                String clickedGroup = displayName.replace("§a", "");
-                if (groupManager.groupExists(clickedGroup)) {
-                    Player target = Bukkit.getPlayerExact(targetName);
-                    if (target != null) {
-                        groupManager.setGroup(target, clickedGroup);
-                        PermissionManager.applyGroupPermissions(target);
-                        player.sendMessage("§aAssigned '" + target.getName() + "' to group '" + clickedGroup + "'.");
-                        groupManager.TabManager();
-                        openPlayerActionMenu(player, target.getName());
-                    }
-                }
-            }
+        event.setCancelled(true);
+        String msg = event.getMessage().trim();
+        if ("cancel".equalsIgnoreCase(msg)) {
+            player.sendMessage("§eCancelled.");
             return;
         }
 
-        if (event.getView().getTitle().equals("§8Player Permissions")) {
-            String targetName = holder.groupName;
-            if (displayName.contains("Back")) {
-                openPlayerActionMenu(player, targetName);
-                return;
-            }
-            if (displayName.contains("Custom Node")) {
-                pendingInput.put(player.getUniqueId(), new PendingInput(targetName, PendingAction.ADD_USER_PERMISSION));
-                player.closeInventory();
-                player.sendMessage("§aType a custom permission node in chat. Type §c'cancel'§a to cancel.");
-                return;
-            }
-            String permission = displayName.replace("§a", "").replace("§c", "");
-            Player target = Bukkit.getPlayerExact(targetName);
-            if (target != null) {
-                if (groupManager.getUserPermissions(target).contains(permission)) {
-                    groupManager.removeUserPermission(target, permission);
-                    player.sendMessage("§aRemoved custom permission '" + permission + "' from '" + target.getName() + "'.");
-                } else {
-                    groupManager.addUserPermission(target, permission);
-                    player.sendMessage("§aAdded custom permission '" + permission + "' to '" + target.getName() + "'.");
+        BadApple plugin = BadApple.getPlugin(BadApple.class);
+        Bukkit.getScheduler().runTask(plugin, () -> handleInput(player, pending, msg));
+    }
+
+    private void handleInput(Player player, PendingInput pending, String value) {
+        switch (pending.type) {
+            case CREATE_GROUP -> {
+                if (groupManager.groupExists(value)) player.sendMessage("§cGroup already exists.");
+                else {
+                    groupManager.createGroup(value);
+                    player.sendMessage("§aCreated group §f" + value + "§a.");
                 }
-                PermissionManager.applyGroupPermissions(target);
-                openUserPermissionSelectionMenu(player, target.getName());
+                openGroupDirectory(player, 0);
+            }
+            case RENAME_GROUP -> {
+                groupManager.renameGroup(pending.target, value);
+                groupManager.refreshOnlineMembers();
+                player.sendMessage("§aRenamed §f" + pending.target + "§a to §f" + value + "§a.");
+                openGroupDirectory(player, 0);
+            }
+            case SET_PREFIX -> {
+                groupManager.setGroupPrefix(pending.target, value);
+                groupManager.TabManager();
+                player.sendMessage("§aUpdated prefix for §f" + pending.target + "§a.");
+                openGroupDetail(player, pending.target);
+            }
+            case SET_WEIGHT -> {
+                try {
+                    int weight = Integer.parseInt(value);
+                    groupManager.setGroupWeight(pending.target, weight);
+                    groupManager.TabManager();
+                    player.sendMessage("§aUpdated weight for §f" + pending.target + "§a.");
+                } catch (NumberFormatException e) {
+                    player.sendMessage("§cWeight must be a whole number.");
+                }
+                openGroupDetail(player, pending.target);
+            }
+            case SET_PARENT -> {
+                String parent = "none".equalsIgnoreCase(value) ? "" : value;
+                if (!parent.isEmpty() && !groupManager.groupExists(parent)) {
+                    player.sendMessage("§cParent group not found.");
+                } else {
+                    groupManager.setParentGroup(pending.target, parent);
+                    groupManager.refreshOnlineMembers();
+                    player.sendMessage("§aUpdated parent for §f" + pending.target + "§a.");
+                }
+                openGroupDetail(player, pending.target);
+            }
+            case ADD_GROUP_PERM -> {
+                groupManager.addPermission(pending.target, value);
+                groupManager.refreshOnlineMembers();
+                player.sendMessage("§aAdded permission §f" + value + "§a to §f" + pending.target + "§a.");
+                openPermissionFolders(player, pending.target, 0);
+            }
+            case SET_SUFFIX -> {
+                Player target = Bukkit.getPlayerExact(pending.target);
+                if (target != null) {
+                    groupManager.setUserSuffix(target, "clear".equalsIgnoreCase(value) ? "" : value);
+                    groupManager.TabManager();
+                    player.sendMessage("§aUpdated suffix for §f" + target.getName() + "§a.");
+                }
+                openPlayerActionMenu(player, pending.target);
+            }
+            case ADD_USER_PERM -> {
+                Player target = Bukkit.getPlayerExact(pending.target);
+                if (target != null) {
+                    groupManager.addUserPermission(target, value);
+                    PermissionManager.applyGroupPermissions(target);
+                    player.sendMessage("§aAdded permission §f" + value + "§a to §f" + target.getName() + "§a.");
+                }
+                openPlayerActionMenu(player, pending.target);
+            }
+            case CREATE_TRACK -> {
+                groupManager.createTrack(value, Collections.emptyList());
+                player.sendMessage("§aCreated track §f" + value + "§a.");
+                openTrackDirectory(player, 0);
+            }
+            case TRACK_ADD_GROUP -> {
+                groupManager.addGroupToTrack(pending.target, value);
+                groupManager.refreshOnlineMembers();
+                player.sendMessage("§aUpdated track §f" + pending.target + "§a.");
+                openTrackDetail(player, pending.target);
+            }
+            case TRACK_REMOVE_GROUP -> {
+                groupManager.removeGroupFromTrack(pending.target, value);
+                groupManager.refreshOnlineMembers();
+                player.sendMessage("§aUpdated track §f" + pending.target + "§a.");
+                openTrackDetail(player, pending.target);
             }
         }
+    }
+
+    private void prompt(Player player, InputType type, String target, String message) {
+        PENDING_INPUT.put(player.getUniqueId(), new PendingInput(type, target));
+        player.closeInventory();
+        player.sendMessage(message);
+    }
+
+    private ItemStack tagItem(ItemStack item, String value) {
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.getPersistentDataContainer().set(valueKey, PersistentDataType.STRING, value);
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    private String readTag(ItemStack item) {
+        if (item == null || !item.hasItemMeta()) return "";
+        String val = item.getItemMeta().getPersistentDataContainer().get(valueKey, PersistentDataType.STRING);
+        return val == null ? "" : val;
+    }
+
+    private Map<String, List<String>> gatherPermissionsByPlugin() {
+        long now = System.currentTimeMillis();
+        if (permCache != null && (now - permCacheTs) < PERM_CACHE_TTL_MS) {
+            return permCache;
+        }
+        Map<String, List<String>> map = new HashMap<>();
+        for (org.bukkit.permissions.Permission p : Bukkit.getPluginManager().getPermissions()) {
+            if (p == null || p.getName().isBlank()) continue;
+            String name = p.getName();
+            String key = name.contains(".") ? name.substring(0, name.indexOf('.')).toLowerCase(Locale.ROOT) : "global";
+            List<String> list = map.computeIfAbsent(key, k -> new ArrayList<>());
+            if (!list.contains(name)) list.add(name);
+        }
+        for (String s : FALLBACK_PERMISSIONS) {
+            String key = s.contains(".") ? s.substring(0, s.indexOf('.')) : "global";
+            List<String> list = map.computeIfAbsent(key, k -> new ArrayList<>());
+            if (!list.contains(s)) list.add(s);
+        }
+        for (List<String> list : map.values()) Collections.sort(list);
+        permCache = map;
+        permCacheTs = now;
+        return map;
     }
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        return new ArrayList<>();
+        return Collections.emptyList();
     }
 
-    private void fillInventoryWithGlass(Inventory inventory) {
-        GuiItemFactory.fillWithGlass(inventory, FILLER_MATERIAL);
+    private enum InputType {
+        CREATE_GROUP, RENAME_GROUP, SET_PREFIX, SET_WEIGHT, SET_PARENT, ADD_GROUP_PERM,
+        SET_SUFFIX, ADD_USER_PERM, CREATE_TRACK, TRACK_ADD_GROUP, TRACK_REMOVE_GROUP
     }
 
-    private ItemStack createGlassPane() {
-        return GuiItemFactory.createGlassPane(FILLER_MATERIAL);
-    }
+    private record PendingInput(InputType type, String target) {}
 
-    private ItemStack createItem(Material material, String title, List<String> lore) {
-        return GuiItemFactory.createItem(material, title, lore);
-    }
-
-    private ItemStack createPlayerHead(String ownerName, String title, List<String> lore) {
-        return GuiItemFactory.createPlayerHead(ownerName, title, lore);
-    }
-
-    private static class PendingInput {
-        private final String groupName;
-        private final PendingAction type;
-
-        private PendingInput(String groupName, PendingAction type) {
-            this.groupName = groupName;
-            this.type = type;
-        }
-    }
-
-    private enum PendingAction {
-        CREATE_GROUP,
-        RENAME_GROUP,
-        SET_PREFIX,
-        SET_WEIGHT,
-        CREATE_TRACK,
-        ADD_TO_TRACK,
-        REMOVE_FROM_TRACK,
-        CUSTOM_PERMISSION,
-        SET_USER_SUFFIX,
-        ADD_USER_PERMISSION
-    }
-
-    private static class GroupMenuHolder implements InventoryHolder {
-        private final String groupName;
+    private static final class MenuHolder implements InventoryHolder {
         private final String mode;
+        private final String target;
         private final int page;
-        private final String subKey;
+        private final String extra;
 
-        private GroupMenuHolder(String groupName, String mode) {
-            this(groupName, mode, 0, null);
-        }
-
-        private GroupMenuHolder(String groupName, String mode, int page) {
-            this(groupName, mode, page, null);
-        }
-
-        private GroupMenuHolder(String groupName, String mode, int page, String subKey) {
-            this.groupName = groupName;
+        private MenuHolder(String mode, String target, int page, String extra) {
             this.mode = mode;
-            this.page = Math.max(0, page);
-            this.subKey = subKey;
+            this.target = target;
+            this.page = page;
+            this.extra = extra;
         }
 
         @Override
-        public Inventory getInventory() {
-            return null;
-        }
+        public Inventory getInventory() { return null; }
     }
 }
