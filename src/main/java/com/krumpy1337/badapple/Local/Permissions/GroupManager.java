@@ -744,6 +744,10 @@ public class GroupManager extends Groups {
         if (storage != null && storage.isEnabled()) {
             storage.recordPunishment(targetUuid, targetName, actorName, action, reason, expiresAt);
         }
+        var discord = com.krumpy1337.badapple.Local.Management.DiscordBridge.getInstance();
+        if (discord != null) {
+            discord.sendPunishment(action, targetName, actorName, reason, expiresAt);
+        }
     }
 
     public List<SqlStorage.PunishmentRecord> getRecentPunishments(int limit) {
@@ -1397,6 +1401,31 @@ public class GroupManager extends Groups {
         PlayerProfile p = loadProfile(player.getUniqueId(), player.getName());
         return (p.tempGroup != null && !p.tempGroup.isEmpty() && p.tempGroupExpiresAt > System.currentTimeMillis())
                 ? p.tempGroupExpiresAt : 0L;
+    }
+
+    public String getTempGroup(Player player) {
+        if (player == null) return "";
+        PlayerProfile p = loadProfile(player.getUniqueId(), player.getName());
+        return (p.tempGroup != null && !p.tempGroup.isEmpty() && p.tempGroupExpiresAt > System.currentTimeMillis())
+                ? p.tempGroup : "";
+    }
+
+    public void clearTempGroup(UUID uuid, String knownName) {
+        if (uuid == null) return;
+        PlayerProfile profile = loadProfile(uuid, knownName);
+        if (profile.tempGroup != null && !profile.tempGroup.isEmpty()) {
+            String fallback = (profile.tempGroupFallback == null || profile.tempGroupFallback.isBlank())
+                    ? "Copper" : profile.tempGroupFallback;
+            profile.group = fallback;
+        }
+        profile.tempGroup = "";
+        profile.tempGroupExpiresAt = 0L;
+        saveProfile(uuid, profile);
+        Player online = Bukkit.getPlayer(uuid);
+        if (online != null) {
+            PermissionManager.applyGroupPermissions(online);
+            TabManager();
+        }
     }
 
     public void addTempPermission(UUID uuid, String knownName, String permission, long durationMs) {

@@ -217,6 +217,8 @@ public class ChatListener implements Listener {
                 || (friendManager != null && friendManager.hasPendingInput(player))
                 || (partyManager != null && partyManager.hasPendingInput(player))
                 || (guildManager != null && guildManager.hasPendingInput(player))
+                || com.krumpy1337.badapple.Local.Commands.KitManager.hasPendingInput(player)
+                || com.krumpy1337.badapple.Local.Minigames.MinigameStudioCommand.hasPendingInput(player)
                 || TablistMenuCommand.hasPendingInput(player)) {
             chatEvent.setCancelled(true);
             return;
@@ -312,6 +314,10 @@ public class ChatListener implements Listener {
         }
         VerboseLogger.log("CHAT", player.getName() + " [" + (isTesting ? "testing:" + groupManager.getGroup(player) : realRankName) + "]: " + msg);
         notifyMentions(player, msg, bypasses);
+        var discord = com.krumpy1337.badapple.Local.Management.DiscordBridge.getInstance();
+        if (discord != null) {
+            discord.sendChat(resolveDisplayServerName(), realRankName, player.getName(), msg);
+        }
 
         if (crossServer && sqlStorage != null && sqlStorage.isPostgres()) {
             sqlStorage.publishChat(

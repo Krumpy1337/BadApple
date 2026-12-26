@@ -72,6 +72,7 @@ public final class HelpCommand implements CommandExecutor, TabCompleter, Listene
             new HelpEntry("/ignore", "/ignore <player|list>", "Ignore chat and PMs from a player", "badapple.ignore", "general", false),
             new HelpEntry("/tpr", "/tpr", "Randomly teleport into the wild", "badapple.tpr", "general", false),
             new HelpEntry("/kit", "/kit [name]", "Open the Kits GUI or claim a kit", "badapple.kit", "general", false),
+            new HelpEntry("/play", "/play [arena]", "Browse and join BadApple minigames", "badapple.minigame.play", "general", false),
             new HelpEntry("/workbench", "/workbench", "Open a portable crafting table", "badapple.workbench", "general", false),
             new HelpEntry("/enderchest", "/enderchest", "Open your ender chest anywhere", "badapple.enderchest", "general", false),
             new HelpEntry("/hat", "/hat", "Wear your held item as a hat", "badapple.hat", "general", false),
@@ -119,7 +120,9 @@ public final class HelpCommand implements CommandExecutor, TabCompleter, Listene
             new HelpEntry("/chunkpregeneration", "/chunkpregeneration <status|pause|resume|cancel>", "Control chunk pre-generation from chat", "badapple.chunkpregeneration", "admin", false),
             new HelpEntry("/api", "/api [status|generate|rotate|revoke|url]", "Manage the BadApple HTTP API v1 key & URL", "badapple.api", "admin", false),
             new HelpEntry("/badapple", "/badapple <reload|version|admin>", "Reload config/storage or check plugin version", "badapple.admin", "admin", false),
-            new HelpEntry("/dev", "/dev", "Open the Developer Console (SQL, JVM, worlds, API)", "badapple.dev", "admin", false)
+            new HelpEntry("/dev", "/dev", "Open the Developer Console (SQL, JVM, worlds, API)", "badapple.dev", "admin", false),
+            new HelpEntry("/discord", "/discord <status|toggle|relay|setwebhook|test>", "Manage the Discord webhook bridge", "badapple.discord", "admin", false),
+            new HelpEntry("/minigame", "/minigame [studio|create|edit|wand]", "Open the Custom Minigames Builder Studio", "badapple.minigame.admin", "admin", false)
     );
 
     private final BadApple plugin;

@@ -57,7 +57,8 @@ public final class GroupConfig {
             "badapple.kit", "badapple.kit.*", "badapple.kit.other", "badapple.createkit", "badapple.delkit",
             "badapple.invsee", "badapple.seen", "badapple.whois", "badapple.socialspy",
             "badapple.god", "badapple.god.other", "badapple.speed", "badapple.time", "badapple.weather",
-            "badapple.tphere", "badapple.spawn.other"
+            "badapple.tphere", "badapple.spawn.other",
+            "badapple.discord", "badapple.minigame.play", "badapple.minigame.admin"
     );
 
     public static final Map<String, DefaultGroupSpec> DEFAULT_GROUPS;
@@ -79,7 +80,8 @@ public final class GroupConfig {
                 "badapple.party", "badapple.guild", "badapple.collectibles", "badapple.store",
                 "badapple.tpa", "badapple.home", "badapple.warp",
                 "badapple.daily", "badapple.trade", "badapple.ah",
-                "badapple.list", "badapple.rules", "badapple.afk", "badapple.ignore", "badapple.kit"
+                "badapple.list", "badapple.rules", "badapple.afk", "badapple.ignore", "badapple.kit",
+                "badapple.minigame.play"
         ), copperCos));
         g.put("Iron", new DefaultGroupSpec("Iron", "&8[&7Iron&8] &r", "Copper", 400, List.of(
                 "collectible:hat:astronaut_glass"
@@ -178,6 +180,7 @@ public final class GroupConfig {
                 "badapple.speed", "badapple.time", "badapple.weather",
                 "badapple.heal.other", "badapple.feed.other", "badapple.enderchest.other",
                 "badapple.kit.*", "badapple.kit.other", "badapple.createkit", "badapple.delkit",
+                "badapple.discord", "badapple.minigame.admin",
                 "viaversion.admin", "geyser.command.*", "spark"
         ), staffCos));
 

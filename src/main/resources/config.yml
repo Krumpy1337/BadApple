@@ -198,3 +198,17 @@ rules:
   - "&e2. &fNo griefing, stealing, or exploiting bugs."
   - "&e3. &fNo hacked clients, x-ray, or unfair automation."
   - "&e4. &fKeep chat clean and follow staff instructions."
+
+# Discord webhook bridge (/discord)
+discord:
+  enabled: false
+  relay-tickets: true
+  relay-moderation: true
+  relay-chat: false
+  relay-lifecycle: true
+  webhooks:
+    default: ""
+    tickets: ""
+    moderation: ""
+    chat: ""
+    lifecycle: ""

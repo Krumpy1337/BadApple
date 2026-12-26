@@ -31,12 +31,37 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Kit management and GUI (/kit, /kits, /createkit, /delkit) with Postgres cross-server sync.
  */
 public final class KitManager implements CommandExecutor, TabCompleter, Listener {
     private static final String GUI_TITLE = "§8Server Kits";
+    private static final Map<UUID, String> PENDING_CHAT = new ConcurrentHashMap<>();
+    private static final List<Material> ICON_CYCLE = List.of(
+            Material.CHEST, Material.IRON_SWORD, Material.DIAMOND_SWORD,
+            Material.GOLDEN_APPLE, Material.ENDER_CHEST, Material.NETHERITE_CHESTPLATE, Material.BOW
+    );
+
+    public static boolean hasPendingInput(Player player) {
+        return player != null && PENDING_CHAT.containsKey(player.getUniqueId());
+    }
+
+    public List<ItemStack> getKitItems(String kitName) {
+        if (kitName == null) return Collections.emptyList();
+        KitDefinition def = kits.get(kitName.trim().toLowerCase(Locale.ROOT));
+        if (def == null) return Collections.emptyList();
+        List<ItemStack> out = new ArrayList<>();
+        for (ItemStack it : def.items()) out.add(it.clone());
+        return out;
+    }
+
+    public Set<String> getKitNames() {
+        return Collections.unmodifiableSet(kits.keySet());
+    }
 
     private record KitDefinition(String name, long cooldownSeconds, Material icon, List<ItemStack> items) {}
 
@@ -260,6 +285,25 @@ public final class KitManager implements CommandExecutor, TabCompleter, Listener
                     return true;
                 }
                 String key = args[0].toLowerCase(Locale.ROOT);
+                if ("studio".equals(key)) {
+                    if (!(sender instanceof Player player)) {
+                        sender.sendMessage("§cOnly players can open Kit Studio.");
+                        return true;
+                    }
+                    if (!VanillaOpManager.isEffectiveOp(player)
+                            && !player.hasPermission("badapple.createkit")
+                            && !player.hasPermission("badapple.admin")) {
+                        player.sendMessage("§cYou do not have permission to open Kit Studio.");
+                        return true;
+                    }
+                    MenuNavigation.reset(player);
+                    if (args.length >= 2 && kits.containsKey(args[1].toLowerCase(Locale.ROOT))) {
+                        openKitEditor(player, args[1].toLowerCase(Locale.ROOT));
+                    } else {
+                        openStudioList(player);
+                    }
+                    return true;
+                }
                 KitDefinition def = kits.get(key);
                 if (def == null) {
                     sender.sendMessage("§cKit '" + args[0] + "' not found.");
@@ -354,14 +398,212 @@ public final class KitManager implements CommandExecutor, TabCompleter, Listener
         } else {
             inv.setItem(49, GuiItemFactory.createItem(Material.BARRIER, "§cClose", List.of("§7Click to close")));
         }
+        if (VanillaOpManager.isEffectiveOp(player)
+                || player.hasPermission("badapple.createkit")
+                || player.hasPermission("badapple.admin")) {
+            inv.setItem(53, GuiItemFactory.createItem(Material.CRAFTING_TABLE, "§d✦ Kit Studio (Admin)",
+                    List.of("§7Create, edit, and configure kits visually")));
+        }
         player.openInventory(inv);
+    }
+
+    public void openStudioList(Player player) {
+        Inventory inv = Bukkit.createInventory(new KitStudioHolder(), 54, "§8Kit Studio");
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        int idx = 0;
+        for (KitDefinition def : kits.values()) {
+            if (idx >= GuiItemFactory.CONTENT_SLOTS_54.length) break;
+            inv.setItem(GuiItemFactory.CONTENT_SLOTS_54[idx++], GuiItemFactory.createItem(def.icon(), "§b" + def.name(),
+                    List.of("§7Items: §f" + def.items().size(),
+                            "§7Cooldown: §f" + (def.cooldownSeconds() <= 0 ? "None" : formatDuration(def.cooldownSeconds())),
+                            "§eLeft-click: Edit in Kit Studio",
+                            "§cShift-right-click: Delete")));
+        }
+        inv.setItem(45, GuiItemFactory.createItem(Material.EMERALD, "§a+ Create New Kit",
+                List.of("§7Prompts for a kit ID in chat")));
+        if (MenuNavigation.hasBack(player)) MenuNavigation.placeBackButton(inv, 49, player);
+        else inv.setItem(49, GuiItemFactory.createItem(Material.BARRIER, "§cClose", List.of("§7Click to close")));
+        player.openInventory(inv);
+    }
+
+    public void openKitEditor(Player player, String kitName) {
+        KitDefinition def = kits.get(kitName.toLowerCase(Locale.ROOT));
+        if (def == null) { openStudioList(player); return; }
+        Inventory inv = Bukkit.createInventory(new KitEditorHolder(def.name()), 54, "§8Kit Editor: " + def.name());
+        for (int i = 0; i < Math.min(36, def.items().size()); i++) {
+            inv.setItem(i, def.items().get(i).clone());
+        }
+        ItemStack bar = GuiItemFactory.createGlassPane(Material.GRAY_STAINED_GLASS_PANE);
+        for (int i = 36; i < 54; i++) inv.setItem(i, bar);
+
+        inv.setItem(45, GuiItemFactory.createItem(def.icon(), "§bKit Icon: §f" + def.icon().name(),
+                List.of("§7Click with an item on cursor to set icon", "§7Or click empty-handed to cycle")));
+        inv.setItem(47, GuiItemFactory.createItem(Material.CLOCK, "§eCooldown: §f"
+                        + (def.cooldownSeconds() <= 0 ? "None" : formatDuration(def.cooldownSeconds())),
+                List.of("§7Left-click: Cycle preset", "§7Right-click: Type custom seconds")));
+        inv.setItem(49, GuiItemFactory.createItem(Material.LIME_CONCRETE, "§a✔ Save Kit",
+                List.of("§7Saves slots 1-36 to kits.yml & Postgres")));
+        inv.setItem(51, GuiItemFactory.createItem(Material.CHEST, "§eImport From Inventory",
+                List.of("§7Copies your storage inventory into the grid")));
+        inv.setItem(53, GuiItemFactory.createBackButton("§7Return to Kit Studio"));
+        player.openInventory(inv);
+    }
+
+    @EventHandler
+    public void onQuit(org.bukkit.event.player.PlayerQuitEvent event) {
+        PENDING_CHAT.remove(event.getPlayer().getUniqueId());
+    }
+
+    @SuppressWarnings("deprecation")
+    @EventHandler
+    public void onStudioChat(org.bukkit.event.player.AsyncPlayerChatEvent event) {
+        Player p = event.getPlayer();
+        String mode = PENDING_CHAT.remove(p.getUniqueId());
+        if (mode == null) return;
+        event.setCancelled(true);
+        String msg = event.getMessage().trim();
+        if ("cancel".equalsIgnoreCase(msg)) {
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (mode.startsWith("COOLDOWN:")) openKitEditor(p, mode.substring("COOLDOWN:".length()));
+                else openStudioList(p);
+            });
+            return;
+        }
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if ("CREATE".equals(mode)) {
+                String clean = msg.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "");
+                if (clean.isEmpty() || kits.containsKey(clean)) {
+                    p.sendMessage("§cInvalid or existing kit name.");
+                    openStudioList(p);
+                    return;
+                }
+                KitDefinition created = new KitDefinition(clean, 86400L, Material.CHEST, new ArrayList<>());
+                kits.put(clean, created);
+                persistKit(created);
+                openKitEditor(p, clean);
+            } else if (mode.startsWith("COOLDOWN:")) {
+                String kitKey = mode.substring("COOLDOWN:".length());
+                KitDefinition def = kits.get(kitKey);
+                if (def == null) { openStudioList(p); return; }
+                try {
+                    long sec = Math.max(0L, Long.parseLong(msg));
+                    KitDefinition updated = new KitDefinition(def.name(), sec, def.icon(), def.items());
+                    kits.put(kitKey, updated);
+                    persistKit(updated);
+                } catch (NumberFormatException ex) {
+                    p.sendMessage("§cInvalid number of seconds.");
+                }
+                openKitEditor(p, kitKey);
+            }
+        });
     }
 
     @EventHandler
     public void onClick(InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
         Inventory top = event.getView().getTopInventory();
-        if (!(top.getHolder() instanceof KitHolder)) return;
+        InventoryHolder holder = top.getHolder();
+
+        if (holder instanceof KitEditorHolder eh) {
+            if (event.getClickedInventory() == top && event.getSlot() >= 36) {
+                event.setCancelled(true);
+            } else {
+                if (event.isShiftClick() && event.getClickedInventory() != top) return;
+                return;
+            }
+            KitDefinition def = kits.get(eh.kitName.toLowerCase(Locale.ROOT));
+            if (def == null) { openStudioList(player); return; }
+            int slot = event.getSlot();
+            switch (slot) {
+                case 45 -> {
+                    ItemStack cursor = event.getCursor();
+                    Material nextIcon;
+                    if (cursor != null && cursor.getType() != Material.AIR && cursor.getType().isItem()) {
+                        nextIcon = cursor.getType();
+                    } else {
+                        int idx = ICON_CYCLE.indexOf(def.icon());
+                        nextIcon = ICON_CYCLE.get((idx + 1) % ICON_CYCLE.size());
+                    }
+                    KitDefinition updated = new KitDefinition(def.name(), def.cooldownSeconds(), nextIcon, collectGridItems(top));
+                    kits.put(def.name().toLowerCase(Locale.ROOT), updated);
+                    persistKit(updated);
+                    openKitEditor(player, def.name());
+                }
+                case 47 -> {
+                    List<ItemStack> items = collectGridItems(top);
+                    if (event.getClick().isRightClick()) {
+                        KitDefinition saved = new KitDefinition(def.name(), def.cooldownSeconds(), def.icon(), items);
+                        kits.put(def.name().toLowerCase(Locale.ROOT), saved);
+                        persistKit(saved);
+                        PENDING_CHAT.put(player.getUniqueId(), "COOLDOWN:" + def.name().toLowerCase(Locale.ROOT));
+                        player.closeInventory();
+                        player.sendMessage("§eType custom cooldown in seconds (or §ccancel§e):");
+                    } else {
+                        long[] presets = {0L, 300L, 3600L, 43200L, 86400L, 604800L};
+                        long nextCd = presets[0];
+                        for (int i = 0; i < presets.length; i++) {
+                            if (presets[i] == def.cooldownSeconds()) { nextCd = presets[(i + 1) % presets.length]; break; }
+                        }
+                        KitDefinition updated = new KitDefinition(def.name(), nextCd, def.icon(), items);
+                        kits.put(def.name().toLowerCase(Locale.ROOT), updated);
+                        persistKit(updated);
+                        openKitEditor(player, def.name());
+                    }
+                }
+                case 49 -> {
+                    List<ItemStack> items = collectGridItems(top);
+                    KitDefinition updated = new KitDefinition(def.name(), def.cooldownSeconds(), def.icon(), items);
+                    kits.put(def.name().toLowerCase(Locale.ROOT), updated);
+                    persistKit(updated);
+                    player.sendMessage("§a✔ Saved kit §f" + def.name() + " §a(" + items.size() + " items).");
+                }
+                case 51 -> {
+                    for (int i = 0; i < 36; i++) top.setItem(i, null);
+                    int s = 0;
+                    for (ItemStack it : player.getInventory().getStorageContents()) {
+                        if (it != null && it.getType() != Material.AIR && s < 36) {
+                            top.setItem(s++, it.clone());
+                        }
+                    }
+                    player.sendMessage("§eImported your inventory into the grid. Click §aSave Kit §eto persist.");
+                }
+                case 53 -> openStudioList(player);
+                default -> { }
+            }
+            return;
+        }
+
+        if (holder instanceof KitStudioHolder) {
+            event.setCancelled(true);
+            if (event.getClickedInventory() != top) return;
+            ItemStack item = event.getCurrentItem();
+            if (item == null || item.getType() == Material.AIR || !item.hasItemMeta()) return;
+            if (MenuNavigation.handleBackClick(player, item)) return;
+            int slot = event.getSlot();
+            if (slot == 49) { player.closeInventory(); return; }
+            if (slot == 45) {
+                PENDING_CHAT.put(player.getUniqueId(), "CREATE");
+                player.closeInventory();
+                player.sendMessage("§eType the new kit ID in chat (or §ccancel§e):");
+                return;
+            }
+            @SuppressWarnings("deprecation")
+            String name = ChatColor.stripColor(item.getItemMeta().getDisplayName());
+            if (name == null) return;
+            String key = name.toLowerCase(Locale.ROOT);
+            if (!kits.containsKey(key)) return;
+            if (event.getClick().isShiftClick() && event.getClick().isRightClick()) {
+                kits.remove(key);
+                deletePersistedKit(key);
+                player.sendMessage("§cDeleted kit §f" + key + "§c.");
+                openStudioList(player);
+            } else {
+                MenuNavigation.navigate(player, "Kit Studio", () -> openStudioList(player), () -> openKitEditor(player, key));
+            }
+            return;
+        }
+
+        if (!(holder instanceof KitHolder)) return;
         event.setCancelled(true);
         if (event.getClickedInventory() != top) return;
 
@@ -372,6 +614,12 @@ public final class KitManager implements CommandExecutor, TabCompleter, Listener
             player.closeInventory();
             return;
         }
+        if (event.getSlot() == 53 && (VanillaOpManager.isEffectiveOp(player)
+                || player.hasPermission("badapple.createkit")
+                || player.hasPermission("badapple.admin"))) {
+            MenuNavigation.navigate(player, "Server Kits", () -> openKitsMenu(player), () -> openStudioList(player));
+            return;
+        }
         @SuppressWarnings("deprecation")
         String name = ChatColor.stripColor(item.getItemMeta().getDisplayName());
         if (name == null) return;
@@ -380,6 +628,23 @@ public final class KitManager implements CommandExecutor, TabCompleter, Listener
             claimKit(player, def);
             player.closeInventory();
         }
+    }
+
+    private static List<ItemStack> collectGridItems(Inventory top) {
+        List<ItemStack> items = new ArrayList<>();
+        for (int i = 0; i < 36; i++) {
+            ItemStack it = top.getItem(i);
+            if (it != null && it.getType() != Material.AIR) items.add(it.clone());
+        }
+        return items;
+    }
+
+    private static final class KitStudioHolder implements InventoryHolder {
+        @Override public Inventory getInventory() { return null; }
+    }
+
+    private record KitEditorHolder(String kitName) implements InventoryHolder {
+        @Override public Inventory getInventory() { return null; }
     }
 
     private static String formatDuration(long seconds) {

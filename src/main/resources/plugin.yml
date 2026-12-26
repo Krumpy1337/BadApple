@@ -439,3 +439,13 @@ commands:
   rain:
     description: Set the world weather to rain
     usage: /rain
+  discord:
+    description: Manage the Discord webhook bridge
+    usage: /discord <status|toggle|relay|setwebhook|test>
+  minigame:
+    description: Open the Minigames Builder Studio or join/leave arenas
+    aliases: [mg, minigames]
+    usage: /minigame [studio|create|edit|join|leave|wand|addspawn|setlobby|setspec|setgoal|forcestart|stop]
+  play:
+    description: Browse and join BadApple minigame arenas
+    usage: /play [arena]

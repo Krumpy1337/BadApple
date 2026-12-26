@@ -54,6 +54,10 @@ import com.krumpy1337.badapple.Local.Listeners.PlayerJoinListener;
 import com.krumpy1337.badapple.Local.Management.BadAppleUpdater;
 import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient;
 import com.krumpy1337.badapple.Local.Management.ProtocolPluginManager;
+import com.krumpy1337.badapple.Local.Commands.DiscordCommand;
+import com.krumpy1337.badapple.Local.Management.DiscordBridge;
+import com.krumpy1337.badapple.Local.Minigames.MinigameManager;
+import com.krumpy1337.badapple.Local.Minigames.MinigameStudioCommand;
 import com.krumpy1337.badapple.Local.Management.ServerApi;
 import com.krumpy1337.badapple.Local.Management.VerboseLogger;
 import com.krumpy1337.badapple.Local.NPC.NpcManager;
@@ -95,6 +99,8 @@ public final class BadApple extends JavaPlugin {
     private ServerApi serverApi;
     private SqlStorage sqlStorage;
     private HomeWarpManager homeWarpManager;
+    private DiscordBridge discordBridge;
+    private MinigameManager minigameManager;
     private SetupModeManager setupModeManager;
     private NpcManager npcManager;
     private ServerBioCommand serverBioCommand;
@@ -340,6 +346,10 @@ public final class BadApple extends JavaPlugin {
         PlayerUtilityCommand playerUtilityCommand = new PlayerUtilityCommand(this, groupManager, homeWarpManager);
         KitManager kitManager = new KitManager(this, sqlStorage, groupManager);
         StaffUtilityCommand staffUtilityCommand = new StaffUtilityCommand(this, sqlStorage, groupManager);
+        discordBridge = new DiscordBridge(this);
+        DiscordCommand discordCommand = new DiscordCommand(this, discordBridge);
+        minigameManager = new MinigameManager(this, groupManager, kitManager);
+        MinigameStudioCommand minigameCommand = new MinigameStudioCommand(this, minigameManager, kitManager);
         StaffTwoFactorManager twoFactorManager = new StaffTwoFactorManager(this, sqlStorage, groupManager);
         TestingCommand testingCommand = new TestingCommand(groupManager);
 
@@ -497,6 +507,9 @@ public final class BadApple extends JavaPlugin {
         registerCommand("night", staffUtilityCommand);
         registerCommand("sun", staffUtilityCommand);
         registerCommand("rain", staffUtilityCommand);
+        registerCommand("discord", discordCommand);
+        registerCommand("minigame", minigameCommand);
+        registerCommand("play", minigameCommand);
         registerCommand("chatmenu", chatMenuCommand);
         SetupCommand setupCommand = new SetupCommand(this, groupManager, sqlStorage, nodeyardClient, playerJoinListener);
         PendingInputRegistry.register(setupCommand::hasPendingInput);
@@ -582,7 +595,13 @@ public final class BadApple extends JavaPlugin {
         pm.registerEvents(dailyPlaytimeManager, this);
         pm.registerEvents(tradeManager, this);
         pm.registerEvents(auctionHouseManager, this);
+        pm.registerEvents(minigameManager, this);
+        pm.registerEvents(minigameCommand, this);
         pm.registerEvents(new MenuNavigation(), this);
+        serverApi.setExtendedManagers(reportTicketManager, auctionHouseManager, hudStudioCommand, serverBioCommand, discordBridge);
+        minigameManager.start();
+        discordBridge.sendLifecycle(true, ChatListener.resolveServerLabel(this),
+                getConfig().getString("server.mode", "smp"));
         tablistMenuCommand.startRefreshTask();
         hudStudioCommand.start();
         dailyPlaytimeManager.start();
@@ -630,6 +649,12 @@ public final class BadApple extends JavaPlugin {
         if (setupModeManager != null) setupModeManager.shutdownAll();
         if (npcManager != null) npcManager.shutdown();
         if (chunkPreGenerationManager != null) chunkPreGenerationManager.shutdown();
+        if (minigameManager != null) minigameManager.shutdown();
+        if (discordBridge != null) {
+            discordBridge.sendLifecycle(false, ChatListener.resolveServerLabel(this),
+                    getConfig().getString("server.mode", "smp"));
+            discordBridge.shutdown();
+        }
         if (serverApi != null) serverApi.stop();
         GroupManager.shutdown();
         if (sqlStorage != null) sqlStorage.close();

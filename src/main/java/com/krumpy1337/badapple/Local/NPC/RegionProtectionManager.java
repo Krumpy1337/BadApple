@@ -189,6 +189,8 @@ public final class RegionProtectionManager implements CommandExecutor, Listener,
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBreak(BlockBreakEvent event) {
         if (canBypass(event.getPlayer())) return;
+        if (com.krumpy1337.badapple.Local.Minigames.MinigameManager.isBypassingRegionProtection(
+                event.getPlayer(), event.getBlock().getLocation())) return;
         Region r = getRegionAt(event.getBlock().getLocation());
         if (r != null && !r.build) {
             event.setCancelled(true);
@@ -219,6 +221,8 @@ public final class RegionProtectionManager implements CommandExecutor, Listener,
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDamage(EntityDamageEvent event) {
         if (!(event.getEntity() instanceof Player victim)) return;
+        if (com.krumpy1337.badapple.Local.Minigames.MinigameManager.isBypassingRegionProtection(
+                victim, victim.getLocation())) return;
         Region r = getRegionAt(victim.getLocation());
         if (r == null) return;
         if (!r.damage) {

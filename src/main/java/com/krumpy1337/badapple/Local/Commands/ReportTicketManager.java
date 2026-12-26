@@ -171,6 +171,10 @@ public final class ReportTicketManager implements CommandExecutor, Listener, Tab
                 sqlStorage.publishChat(server, "ticket", "", reporter.getUniqueId().toString(), reporter.getName(),
                         "", "", "", relayPayload);
             }
+            var discord = com.krumpy1337.badapple.Local.Management.DiscordBridge.getInstance();
+            if (discord != null) {
+                discord.sendTicketCreated(kind, id, reporter.getName(), targetName, server, reason);
+            }
             Bukkit.getScheduler().runTask(plugin, () -> {
                 if (reporter.isOnline()) {
                     reporter.sendMessage("§a✔ Ticket #" + id + " submitted! Online staff have been notified.");
@@ -350,6 +354,10 @@ public final class ReportTicketManager implements CommandExecutor, Listener, Tab
                 sqlStorage.publishChat(ChatListener.resolveServerLabel(plugin), "ticket", t.reporterName(),
                         staff.getUniqueId().toString(), staff.getName(), "", "", "",
                         "RESOLVE|" + ticketId + "|" + t.reporterName() + "|" + staff.getName() + "|" + note);
+            }
+            var discord = com.krumpy1337.badapple.Local.Management.DiscordBridge.getInstance();
+            if (discord != null) {
+                discord.sendTicketResolved(ticketId, staff.getName(), t.reporterName(), note);
             }
             Bukkit.getScheduler().runTask(plugin, () -> {
                 if (staff.isOnline()) {

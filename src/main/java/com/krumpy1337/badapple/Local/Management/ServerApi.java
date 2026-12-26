@@ -9,6 +9,10 @@ import com.google.gson.JsonSyntaxException;
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Global.ChatListener;
 import com.krumpy1337.badapple.Local.Commands.BroadcastCommand;
+import com.krumpy1337.badapple.Local.Commands.HudStudioCommand;
+import com.krumpy1337.badapple.Local.Commands.ReportTicketManager;
+import com.krumpy1337.badapple.Local.Commands.ServerBioCommand;
+import com.krumpy1337.badapple.Local.Social.AuctionHouseManager;
 import com.krumpy1337.badapple.Local.Permissions.GroupConfig;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import com.krumpy1337.badapple.Local.Permissions.PermissionManager;
@@ -64,6 +68,11 @@ public final class ServerApi {
     private final File keyFile;
     private final SecureRandom random = new SecureRandom();
     private volatile NodeyardWebhookClient nodeyardClient;
+    private volatile ReportTicketManager ticketManager;
+    private volatile AuctionHouseManager auctionManager;
+    private volatile HudStudioCommand hudStudio;
+    private volatile ServerBioCommand serverBio;
+    private volatile DiscordBridge discordBridge;
     private HttpServer server;
     private ExecutorService executor;
     private volatile byte[] keyHash;
@@ -88,6 +97,15 @@ public final class ServerApi {
 
     public void setNodeyardClient(NodeyardWebhookClient nodeyardClient) {
         this.nodeyardClient = nodeyardClient;
+    }
+
+    public void setExtendedManagers(ReportTicketManager ticketManager, AuctionHouseManager auctionManager,
+                                    HudStudioCommand hudStudio, ServerBioCommand serverBio, DiscordBridge discordBridge) {
+        this.ticketManager = ticketManager;
+        this.auctionManager = auctionManager;
+        this.hudStudio = hudStudio;
+        this.serverBio = serverBio;
+        this.discordBridge = discordBridge;
     }
 
     public boolean isEnabled() {
@@ -213,6 +231,11 @@ public final class ServerApi {
                     case "/v1/punishments" -> sendJson(exchange, 200, runSync(this::punishmentInfo));
                     case "/v1/economy" -> sendJson(exchange, 200, economyInfo());
                     case "/v1/setup" -> sendJson(exchange, 200, runSync(this::setupInfo));
+                    case "/v1/tickets" -> sendJson(exchange, 200, ticketsInfo());
+                    case "/v1/auctions" -> sendJson(exchange, 200, auctionsInfo());
+                    case "/v1/hud" -> sendJson(exchange, 200, runSync(this::hudInfo));
+                    case "/v1/motd" -> sendJson(exchange, 200, runSync(this::motdInfo));
+                    case "/v1/discord" -> sendJson(exchange, 200, runSync(this::discordInfo));
                     default -> sendJson(exchange, 404, mapOf("error", "not_found"));
                 }
             } else if ("POST".equals(method)) {
@@ -315,6 +338,8 @@ public final class ServerApi {
             row.put("vanished", VanishManager.isVanished(player));
             row.put("muted", groups.isMuted(player) || player.hasMetadata("muted"));
             row.put("ping", player.getPing());
+            row.put("tempGroup", groups.getTempGroup(player));
+            row.put("tempGroupExpiresAt", groups.getTempGroupExpiresAt(player));
             result.add(row);
         }
         return result;
@@ -410,6 +435,78 @@ public final class ServerApi {
         info.put("nodeyardInstanceId", nodeyardClient != null ? nodeyardClient.getInstanceId() : "");
         info.put("nodeyardWebhookUrl", nodeyardClient != null ? nodeyardClient.getWebhookUrl() : "");
         return info;
+    }
+
+    private Map<String, Object> ticketsInfo() {
+        List<Map<String, Object>> list = new ArrayList<>();
+        if (sqlStorage != null && sqlStorage.isEnabled()) {
+            for (var t : sqlStorage.loadTickets(true, 100)) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("id", t.id());
+                row.put("kind", t.kind());
+                row.put("reporterUuid", t.reporterUuid());
+                row.put("reporterName", t.reporterName());
+                row.put("targetName", t.targetName());
+                row.put("serverName", t.serverName());
+                row.put("reason", t.reason());
+                row.put("status", t.status());
+                row.put("claimedBy", t.claimedBy());
+                row.put("resolution", t.resolution());
+                row.put("createdAt", t.createdAt());
+                row.put("updatedAt", t.updatedAt());
+                list.add(row);
+            }
+        }
+        return mapOf("tickets", list);
+    }
+
+    private Map<String, Object> auctionsInfo() {
+        List<Map<String, Object>> list = new ArrayList<>();
+        if (sqlStorage != null && sqlStorage.isEnabled()) {
+            for (var a : sqlStorage.loadActiveAuctions(100)) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("id", a.id());
+                row.put("sellerUuid", a.sellerUuid().toString());
+                row.put("sellerName", a.sellerName());
+                row.put("itemName", a.itemName());
+                row.put("price", a.price());
+                row.put("status", a.status());
+                row.put("expiresAt", a.expiresAt());
+                row.put("createdAt", a.createdAt());
+                list.add(row);
+            }
+        }
+        return mapOf("auctions", list);
+    }
+
+    private Map<String, Object> hudInfo() {
+        return mapOf(
+                "scoreboard", mapOf(
+                        "enabled", plugin.getConfig().getBoolean("hud.scoreboard.enabled", true),
+                        "title", plugin.getConfig().getString("hud.scoreboard.title", ""),
+                        "lines", plugin.getConfig().getStringList("hud.scoreboard.lines")),
+                "bossbar", mapOf(
+                        "enabled", plugin.getConfig().getBoolean("hud.bossbar.enabled", true),
+                        "text", plugin.getConfig().getString("hud.bossbar.text", ""),
+                        "color", plugin.getConfig().getString("hud.bossbar.color", "RED")));
+    }
+
+    private Map<String, Object> motdInfo() {
+        return mapOf(
+                "enabled", plugin.getConfig().getBoolean("server-bio.enabled", true),
+                "centerLines", plugin.getConfig().getBoolean("server-bio.center-lines", true),
+                "line1", plugin.getConfig().getString("server-bio.line1", ""),
+                "line2", plugin.getConfig().getString("server-bio.line2", ""),
+                "maxPlayers", plugin.getConfig().getInt("server-bio.max-players", Bukkit.getMaxPlayers()));
+    }
+
+    private Map<String, Object> discordInfo() {
+        return mapOf(
+                "enabled", plugin.getConfig().getBoolean("discord.enabled", false),
+                "relayTickets", plugin.getConfig().getBoolean("discord.relay-tickets", true),
+                "relayModeration", plugin.getConfig().getBoolean("discord.relay-moderation", true),
+                "relayChat", plugin.getConfig().getBoolean("discord.relay-chat", false),
+                "relayLifecycle", plugin.getConfig().getBoolean("discord.relay-lifecycle", true));
     }
 
     private Object mutate(String path, JsonObject input) {
@@ -761,6 +858,154 @@ public final class ServerApi {
                 }
                 audit("applied setup configuration via API");
                 yield setupInfo();
+            }
+            case "/v1/tickets/resolve" -> {
+                if (sqlStorage == null || !sqlStorage.isEnabled()) throw new IllegalStateException("sql_unavailable");
+                long id = optionalLong(input, "id", 0L);
+                if (id <= 0L) throw new IllegalArgumentException("invalid_id");
+                var t = sqlStorage.getTicket(id);
+                if (t == null) throw new IllegalArgumentException("ticket_not_found");
+                String note = optionalString(input, "note");
+                if (note.isEmpty()) note = "Resolved via Nodeyard";
+                sqlStorage.updateTicket(id, "RESOLVED", t.claimedBy().isEmpty() ? "Nodeyard" : t.claimedBy(), note);
+                if (sqlStorage.isPostgres()) {
+                    sqlStorage.publishChat(ChatListener.resolveServerLabel(plugin), "ticket", t.reporterName(),
+                            "API", "Nodeyard", "", "", "",
+                            "RESOLVE|" + id + "|" + t.reporterName() + "|Nodeyard|" + note);
+                }
+                Player localRep = Bukkit.getPlayerExact(t.reporterName());
+                if (localRep != null) {
+                    localRep.sendMessage("§b[Tickets] §aTicket #" + id + " was resolved: §f" + note);
+                }
+                if (discordBridge != null) discordBridge.sendTicketResolved(id, "Nodeyard", t.reporterName(), note);
+                audit("resolved ticket #" + id);
+                yield mapOf("id", id, "status", "RESOLVED", "resolution", note);
+            }
+            case "/v1/auctions/cancel" -> {
+                if (sqlStorage == null || !sqlStorage.isEnabled()) throw new IllegalStateException("sql_unavailable");
+                long id = optionalLong(input, "id", 0L);
+                if (id <= 0L) throw new IllegalArgumentException("invalid_id");
+                var rec = sqlStorage.getAuction(id);
+                if (rec == null || !"ACTIVE".equals(rec.status())) throw new IllegalArgumentException("auction_not_found");
+                sqlStorage.cancelAuctionListing(id, rec.sellerUuid());
+                Player seller = Bukkit.getPlayer(rec.sellerUuid());
+                if (seller != null) {
+                    seller.sendMessage("§6[AuctionHouse] §eYour listing #" + id + " (§f" + rec.itemName()
+                            + "§e) was cancelled by an admin. Claim it in §f/ah §e-> Collection Bin.");
+                }
+                audit("cancelled auction #" + id);
+                yield mapOf("id", id, "cancelled", true);
+            }
+            case "/v1/hud" -> {
+                if (input.has("scoreboardEnabled") && !input.get("scoreboardEnabled").isJsonNull()) {
+                    boolean v = requiredBoolean(input, "scoreboardEnabled");
+                    plugin.getConfig().set("hud.scoreboard.enabled", v);
+                    if (sqlStorage != null && sqlStorage.isPostgres()) sqlStorage.setSetting("hud_sb_enabled", String.valueOf(v));
+                }
+                if (input.has("scoreboardTitle") && !input.get("scoreboardTitle").isJsonNull()) {
+                    String v = optionalString(input, "scoreboardTitle");
+                    plugin.getConfig().set("hud.scoreboard.title", v);
+                    if (sqlStorage != null && sqlStorage.isPostgres()) sqlStorage.setSetting("hud_sb_title", v);
+                }
+                if (input.has("scoreboardLines") && input.get("scoreboardLines").isJsonArray()) {
+                    List<String> lines = new ArrayList<>();
+                    for (JsonElement el : input.getAsJsonArray("scoreboardLines")) {
+                        if (el.isJsonPrimitive() && el.getAsJsonPrimitive().isString()) {
+                            lines.add(el.getAsString());
+                        }
+                    }
+                    plugin.getConfig().set("hud.scoreboard.lines", lines);
+                    if (sqlStorage != null && sqlStorage.isPostgres()) sqlStorage.setSetting("hud_sb_lines", String.join("\n", lines));
+                }
+                if (input.has("bossbarEnabled") && !input.get("bossbarEnabled").isJsonNull()) {
+                    boolean v = requiredBoolean(input, "bossbarEnabled");
+                    plugin.getConfig().set("hud.bossbar.enabled", v);
+                    if (sqlStorage != null && sqlStorage.isPostgres()) sqlStorage.setSetting("hud_bb_enabled", String.valueOf(v));
+                }
+                if (input.has("bossbarText") && !input.get("bossbarText").isJsonNull()) {
+                    String v = optionalString(input, "bossbarText");
+                    plugin.getConfig().set("hud.bossbar.text", v);
+                    if (sqlStorage != null && sqlStorage.isPostgres()) sqlStorage.setSetting("hud_bb_text", v);
+                }
+                if (input.has("bossbarColor") && !input.get("bossbarColor").isJsonNull()) {
+                    String v = requiredString(input, "bossbarColor").toUpperCase(Locale.ROOT);
+                    if (!List.of("PINK", "BLUE", "RED", "GREEN", "YELLOW", "PURPLE", "WHITE").contains(v)) {
+                        throw new IllegalArgumentException("invalid_bossbarColor");
+                    }
+                    plugin.getConfig().set("hud.bossbar.color", v);
+                    if (sqlStorage != null && sqlStorage.isPostgres()) sqlStorage.setSetting("hud_bb_color", v);
+                }
+                plugin.saveConfig();
+                audit("updated HUD settings via API");
+                yield hudInfo();
+            }
+            case "/v1/motd" -> {
+                if (input.has("enabled") && !input.get("enabled").isJsonNull()) {
+                    boolean v = requiredBoolean(input, "enabled");
+                    plugin.getConfig().set("server-bio.enabled", v);
+                    if (sqlStorage != null && sqlStorage.isPostgres()) sqlStorage.setSetting("bio_enabled", String.valueOf(v));
+                }
+                if (input.has("centerLines") && !input.get("centerLines").isJsonNull()) {
+                    boolean v = requiredBoolean(input, "centerLines");
+                    plugin.getConfig().set("server-bio.center-lines", v);
+                    if (sqlStorage != null && sqlStorage.isPostgres()) sqlStorage.setSetting("bio_center_lines", String.valueOf(v));
+                }
+                if (input.has("line1") && !input.get("line1").isJsonNull()) {
+                    String v = optionalString(input, "line1");
+                    plugin.getConfig().set("server-bio.line1", v);
+                    if (sqlStorage != null && sqlStorage.isPostgres()) sqlStorage.setSetting("bio_line1", v);
+                }
+                if (input.has("line2") && !input.get("line2").isJsonNull()) {
+                    String v = optionalString(input, "line2");
+                    plugin.getConfig().set("server-bio.line2", v);
+                    if (sqlStorage != null && sqlStorage.isPostgres()) sqlStorage.setSetting("bio_line2", v);
+                }
+                if (input.has("maxPlayers") && !input.get("maxPlayers").isJsonNull()) {
+                    int maxP = requiredInt(input, "maxPlayers");
+                    if (maxP < 1 || maxP > 999_999) throw new IllegalArgumentException("invalid_maxPlayers");
+                    if (serverBio != null) serverBio.setMaxPlayers(maxP);
+                    else plugin.getConfig().set("server-bio.max-players", maxP);
+                }
+                plugin.saveConfig();
+                audit("updated MOTD / server-bio via API");
+                yield motdInfo();
+            }
+            case "/v1/players/temprank" -> {
+                String playerName = requiredString(input, "player");
+                String groupName = optionalString(input, "group");
+                long durationSeconds = optionalLong(input, "durationSeconds", 0L);
+
+                UUID targetUuid = null;
+                String resolvedName = playerName;
+                Player online = Bukkit.getPlayerExact(playerName);
+                if (online != null) {
+                    targetUuid = online.getUniqueId();
+                    resolvedName = online.getName();
+                } else if (sqlStorage != null && sqlStorage.isEnabled()) {
+                    var stored = sqlStorage.findPlayerByName(playerName);
+                    if (stored != null) {
+                        targetUuid = stored.uuid();
+                        resolvedName = stored.name();
+                    }
+                }
+                if (targetUuid == null) {
+                    OfflinePlayer offline = Bukkit.getOfflinePlayerIfCached(playerName);
+                    if (offline == null) throw new IllegalArgumentException("player_not_found");
+                    targetUuid = offline.getUniqueId();
+                    if (offline.getName() != null) resolvedName = offline.getName();
+                }
+
+                if (durationSeconds <= 0L || groupName.isEmpty()) {
+                    groups.clearTempGroup(targetUuid, resolvedName);
+                    audit("cleared timed rank for " + resolvedName);
+                    yield mapOf("player", resolvedName, "tempGroup", "", "expiresAt", 0L);
+                }
+                if (!groups.groupExists(groupName)) throw new IllegalArgumentException("group_not_found");
+                String resolvedGroup = GroupConfig.resolveGroupName(groupName);
+                groups.setTempGroup(targetUuid, resolvedName, resolvedGroup, durationSeconds * 1000L);
+                audit("assigned timed rank " + resolvedGroup + " to " + resolvedName + " for " + durationSeconds + "s");
+                yield mapOf("player", resolvedName, "tempGroup", resolvedGroup,
+                        "expiresAt", System.currentTimeMillis() + durationSeconds * 1000L);
             }
             default -> throw new IllegalArgumentException("not_found");
         };

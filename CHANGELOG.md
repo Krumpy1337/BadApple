@@ -2,6 +2,20 @@
 
 All notable changes to **BadApple** are documented in this file.
 
+## [2.4.0] - 2026-12-27
+
+### Added
+- **Extended HTTP API v1 (for Nodeyard v0.5.0 Web Panel):**
+  - Added `GET /v1/tickets` & `POST /v1/tickets/resolve` for live `/report` and `/helpop` ticket moderation.
+  - Added `GET /v1/auctions` & `POST /v1/auctions/cancel` for `/ah` Auction House moderation.
+  - Added `GET/POST /v1/hud` (Scoreboard & BossBar), `GET/POST /v1/motd` (`/serverbio` & max-players), `GET /v1/discord`, and `POST /v1/players/temprank` (online/offline timed ranks) + `tempGroup` fields in `/v1/players`.
+- **Visual Kit Studio GUI (`/kit studio`):**
+  - Drag-and-drop 36-slot Kit Editor with cursor-item icon picker, preset & custom chat cooldowns, 1-click inventory import, and Admin button inside `/kits`.
+- **Discord Webhook Bridge (`DiscordBridge`, `/discord`):**
+  - Async `HttpClient` webhook relay for `/report` & `/helpop` tickets, punishments, cross-server chat, and server start/stop lifecycle with mention/color-code sanitization (`@everyone`/`@here` neutralization).
+- **Custom Minigames Builder (`/minigame`, `/play`):**
+  - Full GUI Arena Builder + Player Arena Browser supporting **FFA**, **LMS** (Last Man Standing), **KOTH** (King of the Hill), **SPLEEF** (with automatic block restoration), and **PARKOUR**, with inventory/state snapshotting, `KitManager` kit integration, bounds wand, and automatic region-protection bypass during active matches.
+
 ## [2.3.0] - 2026-12-27
 
 ### Added
