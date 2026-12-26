@@ -1,6 +1,7 @@
 package com.krumpy1337.badapple.Local.Commands;
 
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
+import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import com.krumpy1337.badapple.Local.Permissions.VanishManager;
 import org.bukkit.Bukkit;
@@ -57,6 +58,7 @@ public final class PlayerProfileMenu implements CommandExecutor, Listener, TabCo
             staff.sendMessage("§cPlayer not found or not online.");
             return true;
         }
+        MenuNavigation.reset(staff);
         openProfile(staff, target);
         return true;
     }
@@ -71,6 +73,7 @@ public final class PlayerProfileMenu implements CommandExecutor, Listener, TabCo
         if (!groupManager.isStaff(staff)) return;
 
         event.setCancelled(true);
+        MenuNavigation.reset(staff);
         openProfile(staff, target);
     }
 
@@ -106,6 +109,7 @@ public final class PlayerProfileMenu implements CommandExecutor, Listener, TabCo
         inv.setItem(16, GuiItemFactory.createItem(Material.ENDER_PEARL, "§6Summon Here",
                 Collections.singletonList("§eTeleport " + target.getName() + " to you.")));
 
+        MenuNavigation.placeBackButton(inv, 21, staff);
         inv.setItem(22, GuiItemFactory.createCloseButton());
         GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
         staff.openInventory(inv);
@@ -119,6 +123,7 @@ public final class PlayerProfileMenu implements CommandExecutor, Listener, TabCo
 
         event.setCancelled(true);
         if (event.getClickedInventory() != top) return;
+        if (MenuNavigation.handleBackClick(staff, event.getCurrentItem())) return;
 
         int slot = event.getSlot();
         if (slot == 22) { staff.closeInventory(); return; }
@@ -131,8 +136,12 @@ public final class PlayerProfileMenu implements CommandExecutor, Listener, TabCo
         }
 
         switch (slot) {
-            case 10 -> groupMenuCommand.openPlayerActionMenu(staff, target.getName());
-            case 11 -> punishMenuCommand.openActionMenu(staff, target.getName());
+            case 10 -> MenuNavigation.navigate(staff, "Profile: " + target.getName(),
+                    () -> openProfile(staff, target),
+                    () -> groupMenuCommand.openPlayerActionMenuExternal(staff, target.getName()));
+            case 11 -> MenuNavigation.navigate(staff, "Profile: " + target.getName(),
+                    () -> openProfile(staff, target),
+                    () -> punishMenuCommand.openActionMenuExternal(staff, target.getName()));
             case 12 -> staff.openInventory(target.getInventory());
             case 13 -> staff.openInventory(target.getEnderChest());
             case 14 -> {

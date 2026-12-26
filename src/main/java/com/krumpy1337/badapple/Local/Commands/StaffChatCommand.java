@@ -1,5 +1,7 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Global.ChatListener;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
@@ -50,7 +52,9 @@ public final class StaffChatCommand implements CommandExecutor, TabCompleter, Li
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!sender.isOp() && !sender.hasPermission("badapple.punish")
+        if (!VanillaOpManager.isEffectiveOp(sender)
+                && !sender.hasPermission("badapple.staffchat")
+                && !sender.hasPermission("badapple.punish")
                 && !(sender instanceof Player p && groupManager.isStaff(p))) {
             sender.sendMessage("§cStaff only: you do not have permission for staff chat.");
             return true;
@@ -101,7 +105,7 @@ public final class StaffChatCommand implements CommandExecutor, TabCompleter, Li
                 .append(Component.text(message, NamedTextColor.LIGHT_PURPLE).decoration(TextDecoration.BOLD, false));
 
         for (Player p : Bukkit.getOnlinePlayers()) {
-            if (p.isOp() || p.hasPermission("badapple.punish") || groupManager.isStaff(p)) {
+            if (VanillaOpManager.isEffectiveOp(p) || p.hasPermission("badapple.punish") || groupManager.isStaff(p)) {
                 p.sendMessage(comp);
             }
         }

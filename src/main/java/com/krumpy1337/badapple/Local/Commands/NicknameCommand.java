@@ -1,5 +1,7 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -21,7 +23,7 @@ public class NicknameCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        if (!sender.isOp() && !sender.hasPermission("badapple.nickname")) {
+        if (!VanillaOpManager.isEffectiveOp(sender) && !sender.hasPermission("badapple.nickname")) {
             sender.sendMessage("§cYou do not have permission to change nicknames.");
             return true;
         }
@@ -34,7 +36,7 @@ public class NicknameCommand implements CommandExecutor, TabCompleter {
         if ("clear".equalsIgnoreCase(args[0])) {
             Player target = null;
             if (args.length >= 2) {
-                if (!sender.isOp() && !sender.hasPermission("badapple.nickname.other")) {
+                if (!VanillaOpManager.isEffectiveOp(sender) && !sender.hasPermission("badapple.nickname.other")) {
                     sender.sendMessage("§cYou do not have permission to clear another player's nickname.");
                     return true;
                 }
@@ -52,6 +54,7 @@ public class NicknameCommand implements CommandExecutor, TabCompleter {
 
             target.setDisplayName(target.getName());
             target.setPlayerListName(target.getName());
+            new com.krumpy1337.badapple.Local.Permissions.GroupManager().TabManager();
             sender.sendMessage("§aCleared nickname for " + target.getName() + ".");
             return true;
         }
@@ -59,7 +62,7 @@ public class NicknameCommand implements CommandExecutor, TabCompleter {
         Player target = null;
         String nickname;
         if (args.length >= 2) {
-            if (!sender.isOp() && !sender.hasPermission("badapple.nickname.other")) {
+            if (!VanillaOpManager.isEffectiveOp(sender) && !sender.hasPermission("badapple.nickname.other")) {
                 sender.sendMessage("§cYou do not have permission to set another player's nickname.");
                 return true;
             }
@@ -85,6 +88,7 @@ public class NicknameCommand implements CommandExecutor, TabCompleter {
 
         target.setDisplayName(nickname);
         target.setPlayerListName(nickname);
+        new com.krumpy1337.badapple.Local.Permissions.GroupManager().TabManager();
         sender.sendMessage("§aSet nickname for " + target.getName() + " to §r" + nickname + "§a.");
         return true;
     }

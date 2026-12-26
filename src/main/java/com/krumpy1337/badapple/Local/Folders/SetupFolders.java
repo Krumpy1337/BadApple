@@ -74,45 +74,25 @@ public final class SetupFolders {
     private void createDefaultGroups() {
         File folder = new File(plugin.getDataFolder(), "groups");
         ensureFolder(folder);
-        Map<String, List<String>> cosmetics = new LinkedHashMap<>();
-        cosmetics.put("Admin", Arrays.asList("trail: staff_glow", "particle: starfall", "trail: arc_prism", "particle: crystal_bloom", "trail: ember_run", "particle: spark_burst", "wing: staff_wings", "wing: copper_wings", "wing: iron_wings", "wing: gold_wings", "wing: emerald_wings", "wing: diamond_wings"));
-        cosmetics.put("Mod", cosmetics.get("Admin"));
-        cosmetics.put("Developer", Arrays.asList("trail: staff_glow", "particle: starfall", "trail: arc_prism", "particle: crystal_bloom", "trail: ember_run", "particle: spark_burst", "trail: aether_aura", "particle: rainbow_rush", "wing: staff_wings", "wing: copper_wings", "wing: iron_wings", "wing: gold_wings", "wing: emerald_wings", "wing: diamond_wings"));
-        cosmetics.put("Copper", Arrays.asList("trail: ember_run", "particle: spark_burst", "wing: copper_wings"));
-        cosmetics.put("Iron", Arrays.asList("trail: ember_run", "particle: spark_burst", "trail: mist_vapor", "particle: ring_of_fate", "wing: iron_wings"));
-        cosmetics.put("Gold", Arrays.asList("trail: ember_run", "particle: spark_burst", "trail: mist_vapor", "particle: ring_of_fate", "trail: gold_dust", "particle: coin_burst", "wing: gold_wings"));
-        cosmetics.put("Emerald", Arrays.asList("trail: ember_run", "particle: spark_burst", "trail: mist_vapor", "particle: ring_of_fate", "trail: gold_dust", "particle: coin_burst", "trail: emerald_swirl", "particle: emerald_bloom", "wing: emerald_wings"));
-        cosmetics.put("Diamond", Arrays.asList("trail: ember_run", "particle: spark_burst", "trail: mist_vapor", "particle: ring_of_fate", "trail: gold_dust", "particle: coin_burst", "trail: emerald_swirl", "particle: emerald_bloom", "trail: arc_prism", "particle: crystal_bloom", "wing: diamond_wings"));
-
-        String[][] defaults = {
-            {"Admin", "&7[&4&lADMIN&r&7] &r", "Mod", "10"},
-            {"Mod", "&7[&6&lMOD&r&7] &r", "Diamond", "20"},
-            {"Developer", "&7[&d&lDEV&r&7] &r", "Admin", "1"},
-            {"Copper", "&8[&6Copper&8] &r", "", "500"},
-            {"Iron", "&8[&7Iron&8] &r", "Copper", "400"},
-            {"Gold", "&8[&eGold&8] &r", "Iron", "300"},
-            {"Emerald", "&8[&aEmerald&8] &r", "Gold", "200"},
-            {"Diamond", "&8[&bDiamond&8] &r", "Emerald", "100"}
-        };
-
-        for (String[] group : defaults) {
-            File file = new File(folder, group[0] + ".yml");
+        for (var spec : GroupConfig.DEFAULT_GROUPS.values()) {
+            File file = new File(folder, spec.name() + ".yml");
             if (file.exists()) continue;
             YamlConfiguration yaml = new YamlConfiguration();
-            yaml.set("prefix", group[1]);
-            yaml.set("inherits", group[2]);
-            yaml.set("weight", Integer.parseInt(group[3]));
-            yaml.set("permissions", new java.util.ArrayList<>(GroupConfig.DEFAULT_GROUP_PERMISSIONS.getOrDefault(group[0], Collections.emptyList())));
-            yaml.set("cosmetics", cosmetics.getOrDefault(group[0], Collections.emptyList()));
-            save(yaml, file, "default group " + group[0]);
+            yaml.set("prefix", spec.prefix());
+            yaml.set("inherits", spec.inherits());
+            yaml.set("weight", spec.weight());
+            yaml.set("permissions", new java.util.ArrayList<>(spec.permissions()));
+            yaml.set("cosmetics", new java.util.ArrayList<>(spec.cosmetics()));
+            save(yaml, file, "default group " + spec.name());
         }
     }
 
     private void createDefaultTracks() {
         File folder = new File(plugin.getDataFolder(), "tracks");
         ensureFolder(folder);
-        createTrack(folder, "staff.yml", Arrays.asList("Mod", "Admin", "Developer"));
-        createTrack(folder, "users.yml", Arrays.asList("Copper", "Iron", "Gold", "Emerald", "Diamond"));
+        for (var entry : GroupConfig.DEFAULT_TRACKS.entrySet()) {
+            createTrack(folder, entry.getKey() + ".yml", entry.getValue());
+        }
     }
 
     private void createTrack(File folder, String fileName, List<String> groups) {

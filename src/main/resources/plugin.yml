@@ -59,8 +59,6 @@ commands:
   compass:
     description: Open the proxy server selector
     usage: /compass
-    permission: badapple.tp
-    permission-message: §cYou do not have permission to use the server selector.
   chunkmenu:
     description: Open the chunk pre-generation management GUI
     usage: /chunkmenu
@@ -110,9 +108,7 @@ commands:
   badapple:
     description: BadApple administrative commands
     aliases: [ba]
-    usage: /badapple <reload|version|admin>
-    permission: badapple.admin
-    permission-message: "§cYou do not have permission to manage BadApple."
+    usage: /badapple <reload|version|admin|owner>
   dev:
     description: Open the BadApple Developer Console GUI
     aliases: [devmenu, badeveloper]
@@ -138,7 +134,7 @@ commands:
     description: Toggle or send a cross-server staff chat message
     aliases: [sc]
     usage: /sc [message]
-    permission: badapple.punish
+    permission: badapple.staffchat
     permission-message: "§cStaff only."
   msg:
     description: Send a private message to a player across the network
@@ -177,3 +173,82 @@ commands:
     usage: /chatmenu [clear|mute|slow <seconds>|preview]
     permission: badapple.chat
     permission-message: "§cYou do not have permission to manage chat."
+  worldsetup:
+    description: Toggle World Builder /worldsetup mode with hotbar tools
+    aliases: [buildmode, ws]
+    usage: /worldsetup [on|off]
+    permission: badapple.worldsetup
+    permission-message: "§cAdmin, Architect, or Developer rank required to use /worldsetup."
+  setup:
+    description: Manage deployed servers, Nodeyard cloud deployments & first-time setup wizard
+    usage: /setup [wizard|deploy|status|link|unlink|dismiss]
+    permission: badapple.setup
+    permission-message: "§cAdmin or Developer rank required to use /setup."
+  npc:
+    description: Open the NPC, Shop & Quest Studio or manage NPCs
+    aliases: [npcs, badapplenpc]
+    usage: /npc [create|edit|list|shops|quests]
+  quests:
+    description: View your active and available quests & stories
+    aliases: [quest, q]
+    usage: /quests
+  2fa:
+    description: Manage staff 2FA PIN verification
+    aliases: [twofa, staff2fa]
+    usage: /2fa <status|set <pin>|change <old> <new>|toggle|reset <player>>
+    permission: badapple.2fa
+    permission-message: "§cStaff only."
+  testing:
+    description: Temporarily simulate another group with a local-only (testing) prefix
+    aliases: [su]
+    usage: /testing <group|off>
+    permission: badapple.testing
+    permission-message: "§cAdmin or Developer rank required."
+  serverbio:
+    description: Customize the Krumpy Realms server list bio (MOTD) and max player slots
+    aliases: [motd, motdmenu, biomenu]
+    usage: /serverbio [preview|maxplayers <count>|line1 <text>|line2 <text>|center]
+    permission: badapple.admin
+    permission-message: "§cAdmin or Developer rank required."
+  myprofile:
+    description: Open your Player Hub (Language, Standing, Quests, Achievements, Friends, Guild, Store)
+    aliases: [me, myaccount]
+    usage: /myprofile [player]
+  collectibles:
+    description: Open Collectibles, Lobby Appearance (Hats, Outfits, Gadgets) & Custom Pets
+    aliases: [wardrobe, pets, gadgets]
+    usage: /collectibles [pets|hats|outfits|gadgets]
+  friend:
+    description: Manage your cross-server Friends list
+    aliases: [friends, f]
+    usage: /friend [add|accept|deny|remove|list|requests|jump]
+  party:
+    description: Manage your cross-server Party
+    aliases: [p]
+    usage: /party [create|invite|accept|leave|warp|chat|kick|promote|disband]
+  partychat:
+    description: Send a message to your Party
+    aliases: [pc]
+    usage: /pc <message>
+  guild:
+    description: Manage your cross-server Guild / Clan
+    aliases: [clan, clans, guilds, g]
+    usage: /guild [create|invite|join|leave|motd|deposit|toggletag|chat|disband]
+  guildchat:
+    description: Send a message to your Guild
+    aliases: [gc, cc]
+    usage: /gc <message>
+  store:
+    description: View the Rank Store & Perks showcase
+    aliases: [ranks, perks, rankstore]
+    usage: /store
+  tablist:
+    description: Open the Tablist Management GUI or configure tablist branding & player tab names
+    aliases: [tabmenu, tabconfig]
+    usage: /tablist [reload|title <text>|setname <player> <name|clear>]
+    permission: badapple.tablist
+    permission-message: "§cAdmin rank required to manage tablist."
+  tabname:
+    description: Set or clear your own custom tablist name
+    aliases: [mytabname, settabname]
+    usage: /tabname [name|clear]

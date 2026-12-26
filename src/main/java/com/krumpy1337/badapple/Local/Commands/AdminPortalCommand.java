@@ -2,11 +2,16 @@ package com.krumpy1337.badapple.Local.Commands;
 
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
+import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
 import com.krumpy1337.badapple.Local.Listeners.PlayerJoinListener;
 import com.krumpy1337.badapple.Local.Management.ProtocolPluginManager;
 import com.krumpy1337.badapple.Local.Management.ServerApi;
+import com.krumpy1337.badapple.Local.NPC.NpcStudioCommand;
+import com.krumpy1337.badapple.Local.NPC.SetupModeManager;
 import com.krumpy1337.badapple.Local.Permissions.GroupConfig;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
+import com.krumpy1337.badapple.Local.Permissions.StaffTwoFactorManager;
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
 import com.krumpy1337.badapple.Local.PreGeneration.ChunkMenuCommand;
 import com.krumpy1337.badapple.Local.Storage.SqlStorage;
 import org.bukkit.Bukkit;
@@ -48,6 +53,15 @@ public final class AdminPortalCommand implements CommandExecutor, Listener, TabC
     private DevMenuCommand devMenu;
     private PlayerJoinListener playerJoinListener;
     private ChatMenuCommand chatMenu;
+    private NpcStudioCommand npcStudio;
+    private SetupModeManager setupModeManager;
+    private ServerBioCommand serverBioMenu;
+    private TablistMenuCommand tablistMenu;
+    private SetupCommand setupCommand;
+
+    public void setSetupCommand(SetupCommand setupCommand) {
+        this.setupCommand = setupCommand;
+    }
 
     public AdminPortalCommand(BadApple plugin, GroupManager groupManager, ServerApi serverApi, SqlStorage sqlStorage,
                               ProtocolPluginManager protocolManager, GroupMenuCommand groupMenuCommand,
@@ -66,11 +80,17 @@ public final class AdminPortalCommand implements CommandExecutor, Listener, TabC
     }
 
     public void setSubMenus(PluginsMenuCommand pluginsMenu, DevMenuCommand devMenu,
-                            PlayerJoinListener playerJoinListener, ChatMenuCommand chatMenu) {
+                            PlayerJoinListener playerJoinListener, ChatMenuCommand chatMenu,
+                            NpcStudioCommand npcStudio, SetupModeManager setupModeManager,
+                            ServerBioCommand serverBioMenu, TablistMenuCommand tablistMenu) {
         this.pluginsMenu = pluginsMenu;
         this.devMenu = devMenu;
         this.playerJoinListener = playerJoinListener;
         this.chatMenu = chatMenu;
+        this.npcStudio = npcStudio;
+        this.setupModeManager = setupModeManager;
+        this.serverBioMenu = serverBioMenu;
+        this.tablistMenu = tablistMenu;
     }
 
     @Override
@@ -83,6 +103,7 @@ public final class AdminPortalCommand implements CommandExecutor, Listener, TabC
             player.sendMessage("§cAdmin rank or higher required.");
             return true;
         }
+        MenuNavigation.reset(player);
         openPortal(player);
         return true;
     }
@@ -166,6 +187,14 @@ public final class AdminPortalCommand implements CommandExecutor, Listener, TabC
                     List.of("§7Mute/clear chat, slowmode, word filter,", "§7MiniMessage styling & presets.", "§eClick to open /chatmenu.")));
         }
 
+        if (npcStudio != null && setupModeManager != null) {
+            boolean inSetup = SetupModeManager.isInSetup(player);
+            inv.setItem(24, GuiItemFactory.createItem(Material.TOTEM_OF_UNDYING, "§6NPCs, Shops, Quests & /worldsetup",
+                    List.of("§7World Setup Mode: " + (inSetup ? "§aON" : "§cOFF"),
+                            "§eLeft-click: Open /npc Studio",
+                            "§bRight-click: Toggle /worldsetup Mode")));
+        }
+
         inv.setItem(25, GuiItemFactory.createItem(Material.COMMAND_BLOCK, "§aReload BadApple",
                 List.of("§7Reload config.yml, groups, tracks,", "§7and refresh online permissions.", "§eClick to reload.")));
 
@@ -189,6 +218,57 @@ public final class AdminPortalCommand implements CommandExecutor, Listener, TabC
                     Collections.singletonList("§eOpen /dev SQL & JVM console.")));
         }
 
+        boolean twoFaOn = StaffTwoFactorManager.isFeatureEnabled();
+        inv.setItem(37, twoFaOn
+                ? GuiItemFactory.createGlowingItem(Material.TRIPWIRE_HOOK, "§eStaff 2FA Verification: §aON",
+                List.of("§7Staff must enter their PIN in chat", "§7once per login to unlock commands.", "§eClick to disable."))
+                : GuiItemFactory.createItem(Material.LEVER, "§eStaff 2FA Verification: §cOFF",
+                List.of("§7Optional PIN unlock for staff.", "§eClick to enable.")));
+
+        boolean opAllowed = VanillaOpManager.isVanillaOpAllowed();
+        int opCount = Bukkit.getOperators().size();
+        inv.setItem(38, opAllowed
+                ? GuiItemFactory.createGlowingItem(Material.GOLDEN_APPLE, "§cVanilla Minecraft OP: §aON (Override)",
+                List.of("§7Operators in ops.json: §f" + opCount,
+                        "§7Vanilla /op & /deop are allowed.",
+                        "§cClick to disable & strip all OPs (recommended)."))
+                : GuiItemFactory.createItem(Material.SHIELD, "§aVanilla Minecraft OP: §cOFF (Secure)",
+                List.of("§7Permissions are managed 100% by BadApple.",
+                        "§7Vanilla /op & /deop are blocked (ops.json: " + opCount + ").",
+                        "§eClick to enable OP override.")));
+
+        if (serverBioMenu != null) {
+            boolean centered = plugin.getConfig().getBoolean("server-bio.center-lines", true);
+            inv.setItem(39, GuiItemFactory.createItem(Material.PAINTING, "§6Server Bio & MOTD Customizer",
+                    List.of("§7Hypixel-style 2-line server list MOTD",
+                            "§7Centering: " + (centered ? "§aON" : "§eOFF"),
+                            "§eClick to open /serverbio customizer.")));
+
+            int maxSlots = Math.max(1, plugin.getConfig().getInt("server-bio.max-players", Bukkit.getMaxPlayers()));
+            inv.setItem(40, GuiItemFactory.createItem(Material.PLAYER_HEAD, "§bMax Player Slots: §e" + maxSlots,
+                    List.of("§7Left-click: Open Bio & Slot Editor",
+                            "§7Right-click: Cycle preset (" + maxSlots + " -> " + ServerBioCommand.nextSlotPreset(maxSlots) + ")")));
+        }
+
+        if (tablistMenu != null) {
+            boolean tabOn = plugin.getConfig().getBoolean("tablist.enabled", true);
+            inv.setItem(41, GuiItemFactory.createItem(Material.ITEM_FRAME, "§dTablist Manager & Names",
+                    List.of("§7Status: " + (tabOn ? "§aON" : "§cOFF"),
+                            "§7Customize header, footer, presets",
+                            "§7& player custom tablist names.",
+                            "§eClick to open /tablist.")));
+        }
+
+        if (setupCommand != null) {
+            boolean linked = setupCommand.isNodeyardLinked();
+            inv.setItem(42, GuiItemFactory.createItem(Material.RECOVERY_COMPASS, "§aServer Fleet & /setup",
+                    List.of("§7Nodeyard Cloud: " + (linked ? "§aLinked" : "§7Standalone"),
+                            "§7View deployed servers, deploy new",
+                            "§7realms & run the Setup Wizard.",
+                            "§eClick to open /setup.")));
+        }
+
+        MenuNavigation.placeBackButton(inv, 48, player);
         inv.setItem(49, GuiItemFactory.createCloseButton());
         GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
         player.openInventory(inv);
@@ -270,9 +350,14 @@ public final class AdminPortalCommand implements CommandExecutor, Listener, TabC
 
         event.setCancelled(true);
         if (event.getClickedInventory() != top) return;
+        if (StaffTwoFactorManager.isLocked(player)) {
+            player.closeInventory();
+            return;
+        }
 
         ItemStack item = event.getCurrentItem();
         if (item == null || item.getType() == Material.AIR) return;
+        if (MenuNavigation.handleBackClick(player, item)) return;
 
         int slot = event.getSlot();
         if ("BRIDGES".equals(holder.mode)) {
@@ -384,7 +469,16 @@ public final class AdminPortalCommand implements CommandExecutor, Listener, TabC
                 openPortal(player);
             }
             case 22 -> openBridgesMenu(player);
-            case 23 -> { if (chatMenu != null) chatMenu.openMenu(player); }
+            case 23 -> { if (chatMenu != null) MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> chatMenu.openMenu(player)); }
+            case 24 -> {
+                if (event.getClick().isRightClick() && setupModeManager != null) {
+                    if (SetupModeManager.isInSetup(player)) setupModeManager.exitSetup(player);
+                    else setupModeManager.enterSetup(player);
+                    openPortal(player);
+                } else if (npcStudio != null) {
+                    MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> npcStudio.openStudioHub(player));
+                }
+            }
             case 25 -> {
                 plugin.reloadConfig();
                 GroupConfig.reload();
@@ -392,13 +486,45 @@ public final class AdminPortalCommand implements CommandExecutor, Listener, TabC
                 player.sendMessage("§aReloaded BadApple configuration, groups, and tracks.");
                 openPortal(player);
             }
-            case 28 -> { if (devMenu != null && groupManager.isDeveloper(player)) devMenu.openDevMenu(player); }
-            case 29 -> groupMenuCommand.openMainMenu(player);
-            case 30 -> punishMenuCommand.openPlayerMenu(player);
-            case 31 -> chunkMenuCommand.openMenu(player);
-            case 32 -> tpCommand.openMenu(player);
-            case 33 -> cosmeticsCommand.openMenu(player);
-            case 34 -> { if (pluginsMenu != null) pluginsMenu.openDirectory(player, 0); }
+            case 28 -> { if (devMenu != null && groupManager.isDeveloper(player)) MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> devMenu.openDevMenu(player)); }
+            case 29 -> MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> groupMenuCommand.openMainMenu(player));
+            case 30 -> MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> punishMenuCommand.openPlayerMenu(player));
+            case 31 -> MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> chunkMenuCommand.openMenu(player));
+            case 32 -> MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> tpCommand.openMenu(player));
+            case 33 -> MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> cosmeticsCommand.openMenu(player));
+            case 34 -> { if (pluginsMenu != null) MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> pluginsMenu.openDirectory(player, 0)); }
+            case 37 -> {
+                boolean next = !StaffTwoFactorManager.isFeatureEnabled();
+                StaffTwoFactorManager.setFeatureEnabled(next);
+                player.sendMessage(next
+                        ? "§aStaff 2FA verification enabled."
+                        : "§eStaff 2FA verification disabled.");
+                openPortal(player);
+            }
+            case 38 -> {
+                boolean next = !VanillaOpManager.isVanillaOpAllowed();
+                int stripped = VanillaOpManager.setVanillaOpAllowed(next);
+                player.sendMessage(next
+                        ? "§eVanilla Minecraft OP override §aENABLED §7(you may use /op if needed)."
+                        : "§aVanilla Minecraft OP §cDISABLED §7(stripped " + stripped + " operator(s); BadApple groups active).");
+                openPortal(player);
+            }
+            case 39 -> { if (serverBioMenu != null) MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> serverBioMenu.openMenu(player)); }
+            case 40 -> {
+                if (serverBioMenu != null) {
+                    if (event.getClick().isRightClick()) {
+                        int cur = Math.max(1, plugin.getConfig().getInt("server-bio.max-players", Bukkit.getMaxPlayers()));
+                        int next = ServerBioCommand.nextSlotPreset(cur);
+                        serverBioMenu.setMaxPlayers(next);
+                        player.sendMessage("§aMax player slots set to §e" + next + "§a.");
+                        openPortal(player);
+                    } else {
+                        MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> serverBioMenu.openMenu(player));
+                    }
+                }
+            }
+            case 41 -> { if (tablistMenu != null) MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> tablistMenu.openMenu(player)); }
+            case 42 -> { if (setupCommand != null) MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> setupCommand.openMainHub(player)); }
             case 49 -> player.closeInventory();
             default -> { }
         }

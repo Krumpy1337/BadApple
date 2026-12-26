@@ -2,6 +2,7 @@ package com.krumpy1337.badapple.Global;
 
 import com.krumpy1337.badapple.Local.Commands.GroupMenuCommand;
 import com.krumpy1337.badapple.Local.Commands.PluginsMenuCommand;
+import com.krumpy1337.badapple.Local.Commands.ServerBioCommand;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import com.krumpy1337.badapple.Local.PreGeneration.ChunkMenuCommand;
 import net.kyori.adventure.text.Component;
@@ -11,6 +12,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 
@@ -20,14 +22,15 @@ import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 public class EssentialsCommandBridge implements Listener {
     private final GroupManager groupManager = new GroupManager();
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
     public void onPlayerCommand(PlayerCommandPreprocessEvent event) {
         String msg = event.getMessage();
         Player sender = event.getPlayer();
 
         if (GroupMenuCommand.hasPendingInput(sender)
                 || ChunkMenuCommand.hasPendingInput(sender)
-                || PluginsMenuCommand.hasPendingInput(sender)) {
+                || PluginsMenuCommand.hasPendingInput(sender)
+                || ServerBioCommand.hasPendingInput(sender)) {
             return;
         }
 

@@ -2,6 +2,39 @@
 
 All notable changes to **BadApple** are documented in this file.
 
+## [2.1.0] - 2026-12-26
+
+### Added
+- **`/setup` Server Fleet Manager, Guided Instance Setup Wizard & Nodeyard Cloud Deployer:**
+  - First-time install detection & clickable join banner for Server Owners, Admins, and OPs (`[Launch /setup Wizard]`, `[Open Fleet Hub]`, `[Dismiss]`), backed by `setup-state.yml`.
+  - Live **Server Fleet Hub** displaying deployed servers (from Nodeyard webhook `/status` when linked, or SQL heartbeats + Velocity `GetServers` + `server-selector` when standalone) with click-to-connect via Velocity.
+  - **Guided Instance Setup Wizard** (`/setup wizard`): configure Topology (`Standalone` vs `Velocity Multi-Server`), Server Profile (`Lobby`, `SMP`, `Minigame`, `Creative`), Server Name/Alias, Storage (`SQLite` vs `PostgreSQL` with live async JDBC connection test), Velocity Gateway setup (1-click *"Deploy Velocity Gateway + Attach"* or *"Attach to Existing Proxy"*), Vanilla OP lock, and Cross-Server Chat.
+  - **Nodeyard Auto-Connected Server Deployer** (`/setup deploy`): displays live license quota (`Instances`, `vCPUs`, `RAM`, `Disk`), validates preset Resource Tiers (`1 GiB Proxy`, `2 GiB Small`, `4 GiB Medium`, `8 GiB Large`, `12 GiB Ultra`) against remaining quota, and dispatches auto-connected Paper/Velocity deployments via `nodeyard-link.yml`.
+- **`/worldsetup` (`/ws`, `/buildmode`) & `/npc` Studio:**
+  - Moved World Builder hotbar mode from `/setup` to `/worldsetup` with crash-safe inventory stashing (`setup-stash/`) and builder wands.
+  - Full `/npc` Studio for **Paper Mannequin / Villager / Mob NPCs**, interactive **Coin Shops** (`shops.yml`), and **`/quests` Story Quests** (`quests.yml`).
+- **5-Track Rank Hierarchy & Invisible Ghost `Server Owner` Role:**
+  - 21 default surface groups across 5 tracks: `users` (`Copper` -> `Iron` -> `Gold` -> `Emerald` -> `Diamond`), `creators` (`Twitch` -> `YouTube` -> `Partner`), `builders` (`JrBuilder` -> `Builder` -> `Architect`), `moderation` (`Trainee` -> `Support` -> `Mod` -> `SeniorMod` -> `Admin`), and `developers` (`JrDev` -> `Developer` -> `SeniorDev`), plus `Beta` (`badapple.maintenance.bypass`) and `Champion`.
+  - Stripped `"*"` wildcards from all surface groups; added an invisible **`Server Owner`** ghost role (`security.server-owners` + per-player `serverOwner` flag) managed via `/badapple owner <status|list|grant|revoke>` that grants `*` + `badapple.*` under the hood while displaying any assigned surface rank.
+- **Progressive F2P Coin Store (`/store`):** Rank upgrade credit deduction (`basePrice - currentCredit`), progress bars, and `Beta` & `Creator` showcase cards.
+- **Player Hub (`/myprofile`), Collectibles & Custom Pets (`/collectibles`), and Social Suite:**
+  - Multi-language Player Hub (`LocaleManager`), account standing & punishment history, quest & achievement trees, social media links, Lobby appearance customizer (hats, outfits, gadgets), and custom following Lobby companions (`PetCompanionManager`).
+  - Cross-server **`/friend`**, **`/party`** + `/pc`, and **`/guild`** + `/gc` systems backed by SQLite/PostgreSQL.
+- **Branding Customizers (`/serverbio` & `/tablist` / `/tabname`):**
+  - Hypixel-inspired 2-line MiniMessage server list MOTD customizer, centering toggle, and max-player slot presets.
+  - Dynamic tablist header/footer manager, style presets, and `/tabname` custom player tablist names.
+  - Universal GUI breadcrumb Back navigation (`MenuNavigation`).
+- **Staff Security & Diagnostics:**
+  - Optional **`/2fa`** Staff PIN verification (off by default; chat PIN unlock per session).
+  - Default-off **Vanilla OP Security Lock** (`security.allow-vanilla-op: false`) managed in `/admin`.
+  - **`/testing <group|off>`** (`/su`) local-only group simulator with `(testing)` prefix.
+  - Verbose debug mode in `/dev` writing to `verbose-log.txt`.
+- **HTTP API v1 Extensions:** Added `GET /v1/setup`, `POST /v1/nodeyard/link`, `POST /v1/nodeyard/unlink`, and `POST /v1/setup/apply`.
+
+### Changed
+- Dedicated `/setup` to the new Server Fleet Manager, Instance Setup Wizard & Nodeyard Cloud Deployer, and moved World Builder tools to `/worldsetup` (`badapple.worldsetup`).
+- Updated `/sc` (`staffchat`) to use `badapple.staffchat` and allowed `Beta` + `Server Owner` to bypass maintenance mode.
+
 ## [2.0.0] - 2026-12-26
 
 ### Added

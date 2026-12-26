@@ -5,10 +5,16 @@
 plugins/BadApple/
 ├── config.yml
 ├── api-key.yml
+├── setup-state.yml    # First-time /setup wizard state
+├── nodeyard-link.yml  # Nodeyard webhook URL, token & instanceId
 ├── badapple.db        # When storage.type = sqlite
 ├── pregeneration.yml
-├── groups/            # Copper.yml, Iron.yml, Gold.yml, Emerald.yml, Diamond.yml, Mod.yml, Admin.yml, Developer.yml
-├── tracks/            # users.yml, staff.yml
+├── npcs.yml
+├── shops.yml
+├── quests.yml
+├── verbose-log.txt    # When debug.verbose = true
+├── groups/            # 21 default ranks across 5 tracks + Beta & Champion
+├── tracks/            # users.yml, creators.yml, builders.yml, moderation.yml, developers.yml
 ├── players/
 └── config/
 ```
@@ -72,3 +78,28 @@ server-selector:
         - "&eClick to join."
 ```
 When `storage.type` is `sqlite` or `postgres`, `/compass` appends live `● Online (X/Y • TPS)` or `● Offline` badges from `badapple_servers`.
+
+## Setup, Security & Branding Blocks
+```yaml
+setup:
+  completed: false
+  dismissed: false
+
+security:
+  staff-2fa-enabled: false
+  allow-vanilla-op: false
+  server-owners:
+    - "9cx_"
+
+server-bio:
+  enabled: true
+  center-lines: true
+  max-players: 1000
+
+tablist:
+  enabled: true
+  refresh-seconds: 5
+
+store:
+  allow-coin-upgrades: true
+```

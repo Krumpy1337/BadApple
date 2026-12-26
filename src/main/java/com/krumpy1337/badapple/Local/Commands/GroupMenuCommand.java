@@ -1,7 +1,10 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
+import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
 import com.krumpy1337.badapple.Local.Permissions.GroupConfig;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import com.krumpy1337.badapple.Local.Permissions.PermissionManager;
@@ -64,10 +67,11 @@ public class GroupMenuCommand implements CommandExecutor, Listener, TabCompleter
             sender.sendMessage("§cOnly players can use this command.");
             return true;
         }
-        if (!player.isOp() && !player.hasPermission("badapple.group")) {
+        if (!VanillaOpManager.isEffectiveOp(player) && !player.hasPermission("badapple.group")) {
             player.sendMessage("§cYou do not have permission to manage groups.");
             return true;
         }
+        MenuNavigation.reset(player);
         openMainMenu(player);
         return true;
     }
@@ -84,6 +88,7 @@ public class GroupMenuCommand implements CommandExecutor, Listener, TabCompleter
                 List.of("§7Total tracks: §f" + groupManager.getTracks().size(), "§eClick to manage promotion tracks.")));
         inv.setItem(16, GuiItemFactory.createItem(Material.FIREWORK_ROCKET, "§6Cosmetics",
                 Collections.singletonList("§eClick to open the cosmetics menu.")));
+        MenuNavigation.placeBackButton(inv, 21, player);
         inv.setItem(22, GuiItemFactory.createCloseButton());
         GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
         player.openInventory(inv);
@@ -298,12 +303,20 @@ public class GroupMenuCommand implements CommandExecutor, Listener, TabCompleter
     }
 
     public void openPlayerActionMenu(Player player, String targetName) {
+        openPlayerActionMenu(player, targetName, false);
+    }
+
+    public void openPlayerActionMenuExternal(Player player, String targetName) {
+        openPlayerActionMenu(player, targetName, true);
+    }
+
+    private void openPlayerActionMenu(Player player, String targetName, boolean external) {
         Player target = Bukkit.getPlayerExact(targetName);
         String group = target != null ? groupManager.getGroup(target) : "Offline";
         String suffix = target != null ? groupManager.getUserSuffix(target) : "";
         String track = target != null ? groupManager.getTrackForGroup(group) : "";
 
-        Inventory inv = Bukkit.createInventory(new MenuHolder("PLAYER_DETAIL", targetName, 0, ""), 27, "§8Player: " + targetName);
+        Inventory inv = Bukkit.createInventory(new MenuHolder("PLAYER_DETAIL", targetName, 0, external ? "EXTERNAL" : ""), 27, "§8Player: " + targetName);
         GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
 
         inv.setItem(4, GuiItemFactory.createPlayerHead(targetName, "§b" + targetName, List.of(
@@ -319,7 +332,10 @@ public class GroupMenuCommand implements CommandExecutor, Listener, TabCompleter
         inv.setItem(14, GuiItemFactory.createItem(Material.IRON_AXE, "§eDemote", Collections.singletonList("§7Demote along track: §f" + (track.isEmpty() ? "none" : track))));
         inv.setItem(16, GuiItemFactory.createItem(Material.GOLD_INGOT, "§aAdd 100 Coins", Collections.singletonList("§eClick to grant +100 coins.")));
 
-        inv.setItem(22, GuiItemFactory.createBackButton("§7Return to players."));
+        inv.setItem(22, GuiItemFactory.createBackButton(
+                external && MenuNavigation.hasBack(player)
+                        ? "§7Return to §f" + MenuNavigation.peekLabel(player)
+                        : "§7Return to players."));
         GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
         player.openInventory(inv);
     }
@@ -407,6 +423,7 @@ public class GroupMenuCommand implements CommandExecutor, Listener, TabCompleter
 
         ItemStack item = event.getCurrentItem();
         if (item == null || item.getType() == Material.AIR) return;
+        if (MenuNavigation.handleBackClick(player, item)) return;
 
         int slot = event.getSlot();
         String val = readTag(item);
@@ -417,7 +434,7 @@ public class GroupMenuCommand implements CommandExecutor, Listener, TabCompleter
                     case 10 -> openGroupDirectory(player, 0);
                     case 12 -> openPlayerDirectory(player, 0);
                     case 14 -> openTrackDirectory(player, 0);
-                    case 16 -> cosmeticsCommand.openMenu(player);
+                    case 16 -> MenuNavigation.navigate(player, "Group Manager", () -> openMainMenu(player), () -> cosmeticsCommand.openMenu(player));
                     case 22 -> player.closeInventory();
                     default -> { }
                 }
@@ -529,7 +546,10 @@ public class GroupMenuCommand implements CommandExecutor, Listener, TabCompleter
                         }
                         openPlayerActionMenu(player, targetName);
                     }
-                    case 22 -> openPlayerDirectory(player, 0);
+                    case 22 -> {
+                        if ("EXTERNAL".equals(holder.extra) && MenuNavigation.popBack(player)) return;
+                        openPlayerDirectory(player, 0);
+                    }
                     default -> { }
                 }
             }

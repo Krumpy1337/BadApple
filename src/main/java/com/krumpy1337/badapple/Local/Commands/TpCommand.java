@@ -1,6 +1,9 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
+import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
@@ -43,7 +46,7 @@ public class TpCommand implements CommandExecutor, Listener, TabCompleter {
         String name = command.getName().toLowerCase();
         switch (name) {
             case "tp" -> {
-                if (!player.isOp() && !player.hasPermission("badapple.tp")) {
+                if (!VanillaOpManager.isEffectiveOp(player) && !player.hasPermission("badapple.tp")) {
                     player.sendMessage("§cStaff only: you do not have permission to use teleport.");
                     return true;
                 }
@@ -57,6 +60,7 @@ public class TpCommand implements CommandExecutor, Listener, TabCompleter {
                     player.sendMessage("§aTeleported to §f" + target.getName() + "§a.");
                     return true;
                 }
+                MenuNavigation.reset(player);
                 openMenu(player);
                 return true;
             }
@@ -74,7 +78,7 @@ public class TpCommand implements CommandExecutor, Listener, TabCompleter {
                     player.sendMessage("§cYou cannot send a teleport request to yourself.");
                     return true;
                 }
-                if (!target.isOp() && !target.hasPermission("badapple.tp")) {
+                if (!VanillaOpManager.isEffectiveOp(target) && !target.hasPermission("badapple.tp")) {
                     player.sendMessage("§cThat player is not available for teleport requests.");
                     return true;
                 }
@@ -84,7 +88,7 @@ public class TpCommand implements CommandExecutor, Listener, TabCompleter {
                 return true;
             }
             case "tpaccept" -> {
-                if (!player.isOp() && !player.hasPermission("badapple.tp")) {
+                if (!VanillaOpManager.isEffectiveOp(player) && !player.hasPermission("badapple.tp")) {
                     player.sendMessage("§cStaff only: you do not have permission to accept teleport requests.");
                     return true;
                 }
@@ -104,7 +108,7 @@ public class TpCommand implements CommandExecutor, Listener, TabCompleter {
                 return true;
             }
             case "tpdeny" -> {
-                if (!player.isOp() && !player.hasPermission("badapple.tp")) {
+                if (!VanillaOpManager.isEffectiveOp(player) && !player.hasPermission("badapple.tp")) {
                     player.sendMessage("§cStaff only: you do not have permission to deny teleport requests.");
                     return true;
                 }
@@ -142,6 +146,7 @@ public class TpCommand implements CommandExecutor, Listener, TabCompleter {
                     Collections.singletonList("§7There are no players connected.")));
         }
 
+        MenuNavigation.placeBackButton(inventory, 48, player);
         inventory.setItem(49, GuiItemFactory.createCloseButton());
         GuiItemFactory.fillWithGlass(inventory, Material.BLACK_STAINED_GLASS_PANE);
         player.openInventory(inventory);
@@ -158,6 +163,7 @@ public class TpCommand implements CommandExecutor, Listener, TabCompleter {
 
         ItemStack item = event.getCurrentItem();
         if (item == null || item.getType() == Material.AIR || !item.hasItemMeta()) return;
+        if (MenuNavigation.handleBackClick(player, item)) return;
 
         if (event.getSlot() == 49) {
             player.closeInventory();

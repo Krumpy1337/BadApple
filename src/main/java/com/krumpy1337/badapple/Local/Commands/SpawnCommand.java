@@ -1,6 +1,9 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+
 import com.krumpy1337.badapple.BadApple;
+import com.krumpy1337.badapple.Local.NPC.SetupModeManager;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
@@ -51,27 +54,34 @@ public final class SpawnCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         if ("setspawn".equalsIgnoreCase(command.getName())) {
-            if (!player.isOp() && !player.hasPermission("badapple.admin")) {
+            if (!VanillaOpManager.isEffectiveOp(player) && !player.hasPermission("badapple.admin")) {
                 player.sendMessage("§cYou do not have permission to set spawn.");
                 return true;
             }
-            Location loc = player.getLocation();
-            plugin.getConfig().set("spawn.world", loc.getWorld().getName());
-            plugin.getConfig().set("spawn.x", loc.getX());
-            plugin.getConfig().set("spawn.y", loc.getY());
-            plugin.getConfig().set("spawn.z", loc.getZ());
-            plugin.getConfig().set("spawn.yaw", loc.getYaw());
-            plugin.getConfig().set("spawn.pitch", loc.getPitch());
-            plugin.saveConfig();
-            loc.getWorld().setSpawnLocation(loc);
-            player.sendMessage(String.format("§aSet server spawn to §f%s (%.1f, %.1f, %.1f)§a.",
-                    loc.getWorld().getName(), loc.getX(), loc.getY(), loc.getZ()));
+            if (!SetupModeManager.requireSetupMode(player, "set server spawn")) {
+                return true;
+            }
+            setSpawnLocation(plugin, player);
             return true;
         }
 
         player.teleport(getSpawnLocation(plugin, player.getWorld()));
         player.sendMessage("§aTeleported to spawn.");
         return true;
+    }
+
+    public static void setSpawnLocation(BadApple plugin, Player player) {
+        Location loc = player.getLocation();
+        plugin.getConfig().set("spawn.world", loc.getWorld().getName());
+        plugin.getConfig().set("spawn.x", loc.getX());
+        plugin.getConfig().set("spawn.y", loc.getY());
+        plugin.getConfig().set("spawn.z", loc.getZ());
+        plugin.getConfig().set("spawn.yaw", loc.getYaw());
+        plugin.getConfig().set("spawn.pitch", loc.getPitch());
+        plugin.saveConfig();
+        loc.getWorld().setSpawnLocation(loc);
+        player.sendMessage(String.format("§aSet server spawn to §f%s (%.1f, %.1f, %.1f)§a.",
+                loc.getWorld().getName(), loc.getX(), loc.getY(), loc.getZ()));
     }
 
     @Override

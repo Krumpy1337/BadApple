@@ -1,7 +1,10 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
+import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -57,13 +60,14 @@ public class CosmeticsCommand implements CommandExecutor, Listener, TabCompleter
             return true;
         }
 
-        if (!player.isOp() && !player.hasPermission("badapple.cosmetics")) {
+        if (!VanillaOpManager.isEffectiveOp(player) && !player.hasPermission("badapple.cosmetics")) {
             if (player.getWorld() == null || !"lobby".equalsIgnoreCase(player.getWorld().getName())) {
                 player.sendMessage("§cYou do not have permission to manage cosmetics.");
                 return true;
             }
         }
 
+        MenuNavigation.reset(player);
         openMenu(player);
         return true;
     }
@@ -78,6 +82,7 @@ public class CosmeticsCommand implements CommandExecutor, Listener, TabCompleter
         if (unlocked.isEmpty()) {
             inventory.setItem(13, GuiItemFactory.createItem(Material.BARRIER, "§cNo Cosmetics Unlocked",
                     Collections.singletonList("§7Your current rank has no cosmetic unlocks.")));
+            MenuNavigation.placeBackButton(inventory, 21, player);
             inventory.setItem(22, GuiItemFactory.createCloseButton());
             GuiItemFactory.fillWithGlass(inventory, Material.BLACK_STAINED_GLASS_PANE);
             player.openInventory(inventory);
@@ -108,6 +113,7 @@ public class CosmeticsCommand implements CommandExecutor, Listener, TabCompleter
                 hidden ? "§eParticles: §cHidden" : "§eParticles: §aVisible",
                 Collections.singletonList("§7Toggle your cosmetics visibility for FPS.")));
         inventory.setItem(23, GuiItemFactory.createCloseButton());
+        MenuNavigation.placeBackButton(inventory, 18, player);
         GuiItemFactory.fillWithGlass(inventory, Material.BLACK_STAINED_GLASS_PANE);
 
         player.openInventory(inventory);
@@ -186,6 +192,7 @@ public class CosmeticsCommand implements CommandExecutor, Listener, TabCompleter
 
         ItemStack item = event.getCurrentItem();
         if (item == null || item.getType() == Material.AIR || !item.hasItemMeta()) return;
+        if (MenuNavigation.handleBackClick(player, item)) return;
 
         int slot = event.getSlot();
         if ("HUB".equals(holder.mode)) {

@@ -1,5 +1,7 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -19,7 +21,7 @@ public class BadAppleCommand implements CommandExecutor, TabCompleter {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        boolean hasPermission = sender.isOp() || sender.hasPermission("badapple.group");
+        boolean hasPermission = VanillaOpManager.isEffectiveOp(sender) || sender.hasPermission("badapple.group");
         if (!hasPermission) {
             sender.sendMessage("§cYou do not have permission to manage groups.");
             return true;

@@ -35,6 +35,9 @@ class SqlStorageTest {
         storage.publishChat("Lobby", "staff", "", id.toString(), "9cx_", "Admin", "&4[ADMIN] ", "", "hello smp!");
         storage.recordPunishment(id, "9cx_", "Console", "BAN", "Griefing", 0L);
         storage.upsertServerHeartbeat("SMP", "smp", 3, 50, 20.0);
+        storage.saveQuestProgress(new SqlStorage.QuestProgressRecord(
+                id.toString(), "zombie_slayer", "ACTIVE", 4, 1, 1000L, System.currentTimeMillis()));
+        storage.saveSharedTemplate("shop", "general_store", "title: '&8General Store'\n");
 
         // close() flushes the async write executor before shutdown
         storage.close();
@@ -65,6 +68,12 @@ class SqlStorageTest {
         assertEquals(1, storage.getTopBalances(5).size());
         assertNotNull(storage.findPlayerByName("9cx_"));
         assertEquals(1, storage.loadAllServerStatuses().size());
+        var qList = storage.loadPlayerQuests(id);
+        assertEquals(1, qList.size());
+        assertEquals("zombie_slayer", qList.get(0).questId());
+        assertEquals(4, qList.get(0).progress());
+        var shopTemplates = storage.loadSharedTemplates("shop");
+        assertTrue(shopTemplates.containsKey("general_store"));
 
         var punishments = storage.getPlayerPunishments(id, 10);
         assertEquals(2, punishments.size());

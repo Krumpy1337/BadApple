@@ -1,5 +1,7 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Global.ChatListener;
 import com.krumpy1337.badapple.Global.TextUtil;
@@ -37,7 +39,7 @@ public class BroadcastCommand implements CommandExecutor, TabCompleter {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!sender.isOp() && !sender.hasPermission("badapple.broadcast")) {
+        if (!VanillaOpManager.isEffectiveOp(sender) && !sender.hasPermission("badapple.broadcast")) {
             sender.sendMessage("§cYou do not have permission to broadcast.");
             return true;
         }

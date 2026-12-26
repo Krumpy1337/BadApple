@@ -29,31 +29,198 @@ public final class GroupConfig {
     private static volatile boolean tracksLoaded = false;
     private static volatile SqlStorage storage = null;
 
+    public record DefaultGroupSpec(String name, String prefix, String inherits, int weight,
+                                   List<String> permissions, List<String> cosmetics) {}
+
     public static final List<String> ALL_BADAPPLE_PERMISSIONS = List.of(
             "badapple.admin", "badapple.dev", "badapple.group", "badapple.punish", "badapple.vanish",
             "badapple.broadcast", "badapple.fly", "badapple.fly.other", "badapple.gamemode",
             "badapple.gamemode.other", "badapple.nickname", "badapple.nickname.other",
             "badapple.cosmetics", "badapple.tp", "badapple.bypass",
             "badapple.chunkpregeneration", "badapple.api",
-            "badapple.chat", "badapple.chat.color"
+            "badapple.chat", "badapple.chat.color",
+            "badapple.worldsetup", "badapple.setup", "badapple.npc",
+            "badapple.testing", "badapple.2fa",
+            "badapple.myprofile", "badapple.friends", "badapple.party",
+            "badapple.guild", "badapple.collectibles", "badapple.store",
+            "badapple.tablist", "badapple.tabname",
+            "badapple.staffchat", "badapple.maintenance.bypass", "badapple.collectibles.all"
     );
 
+    public static final Map<String, DefaultGroupSpec> DEFAULT_GROUPS;
     public static final Map<String, List<String>> DEFAULT_GROUP_PERMISSIONS;
+    public static final Map<String, List<String>> DEFAULT_TRACKS;
+
     static {
-        Map<String, List<String>> m = new LinkedHashMap<>();
-        m.put("Copper", List.of("badapple.cosmetics"));
-        m.put("Iron", List.of("essentials.home", "essentials.sethome", "essentials.spawn", "essentials.msg"));
-        m.put("Gold", List.of("essentials.back", "essentials.workbench", "essentials.hat"));
-        m.put("Emerald", List.of("badapple.fly", "essentials.enderchest", "essentials.feed"));
-        m.put("Diamond", List.of("badapple.nickname", "badapple.chat.color", "essentials.heal", "essentials.anvil"));
-        m.put("Mod", List.of("badapple.punish", "badapple.tp", "badapple.vanish", "badapple.bypass",
-                "essentials.mute", "essentials.kick", "essentials.tempban", "essentials.socialspy"));
-        m.put("Admin", List.of("badapple.admin", "badapple.chat", "badapple.group", "badapple.broadcast",
-                "badapple.gamemode", "badapple.gamemode.other", "badapple.fly.other", "badapple.nickname.other",
-                "badapple.chunkpregeneration", "badapple.api",
-                "essentials.ban", "essentials.unban", "essentials.gamemode", "essentials.tp"));
-        m.put("Developer", List.of("badapple.dev", "badapple.*", "*"));
-        DEFAULT_GROUP_PERMISSIONS = Collections.unmodifiableMap(m);
+        List<String> copperCos = List.of("trail: ember_run", "particle: spark_burst", "wing: copper_wings");
+        List<String> ironCos = List.of("trail: ember_run", "particle: spark_burst", "trail: mist_vapor", "particle: ring_of_fate", "wing: iron_wings");
+        List<String> goldCos = List.of("trail: ember_run", "particle: spark_burst", "trail: mist_vapor", "particle: ring_of_fate", "trail: gold_dust", "particle: coin_burst", "wing: gold_wings");
+        List<String> emeraldCos = List.of("trail: ember_run", "particle: spark_burst", "trail: mist_vapor", "particle: ring_of_fate", "trail: gold_dust", "particle: coin_burst", "trail: emerald_swirl", "particle: emerald_bloom", "wing: emerald_wings");
+        List<String> diamondCos = List.of("trail: ember_run", "particle: spark_burst", "trail: mist_vapor", "particle: ring_of_fate", "trail: gold_dust", "particle: coin_burst", "trail: emerald_swirl", "particle: emerald_bloom", "trail: arc_prism", "particle: crystal_bloom", "wing: diamond_wings");
+        List<String> staffCos = List.of("trail: staff_glow", "particle: starfall", "trail: arc_prism", "particle: crystal_bloom", "trail: ember_run", "particle: spark_burst", "trail: aether_aura", "particle: rainbow_rush", "wing: staff_wings", "wing: copper_wings", "wing: iron_wings", "wing: gold_wings", "wing: emerald_wings", "wing: diamond_wings");
+
+        Map<String, DefaultGroupSpec> g = new LinkedHashMap<>();
+        // Users Track
+        g.put("Copper", new DefaultGroupSpec("Copper", "&8[&6Copper&8] &r", "", 500, List.of(
+                "badapple.cosmetics", "badapple.myprofile", "badapple.friends",
+                "badapple.party", "badapple.guild", "badapple.collectibles", "badapple.store",
+                "essentials.spawn", "essentials.motd", "essentials.list", "essentials.helpop",
+                "essentials.tpa", "essentials.tpaccept", "essentials.tpdeny",
+                "essentials.pay", "essentials.balance", "essentials.balancetop",
+                "essentials.msg", "essentials.reply", "essentials.ignore", "essentials.afk", "essentials.rules"
+        ), copperCos));
+        g.put("Iron", new DefaultGroupSpec("Iron", "&8[&7Iron&8] &r", "Copper", 400, List.of(
+                "collectible:hat:astronaut_glass",
+                "essentials.home", "essentials.sethome", "essentials.delhome",
+                "essentials.warp", "essentials.warp.list", "essentials.kit"
+        ), ironCos));
+        g.put("Gold", new DefaultGroupSpec("Gold", "&8[&eGold&8] &r", "Iron", 300, List.of(
+                "collectible:pet:wolf_pup", "collectible:gadget:confetti_popper",
+                "essentials.back", "essentials.back.ondeath", "essentials.workbench",
+                "essentials.hat", "essentials.ptime", "essentials.pweather"
+        ), goldCos));
+        g.put("Emerald", new DefaultGroupSpec("Emerald", "&8[&aEmerald&8] &r", "Gold", 200, List.of(
+                "badapple.fly", "collectible:outfit:emerald_envoy", "collectible:pet:allay_sprite",
+                "essentials.enderchest", "essentials.feed", "essentials.near", "essentials.dispose"
+        ), emeraldCos));
+        g.put("Diamond", new DefaultGroupSpec("Diamond", "&8[&bDiamond&8] &r", "Emerald", 100, List.of(
+                "badapple.nickname", "badapple.chat.color", "badapple.tabname",
+                "collectible:outfit:chroma_prism", "collectible:hat:monarch_crown", "collectible:pet:breeze_wisp",
+                "essentials.heal", "essentials.anvil", "essentials.nick", "essentials.nick.color",
+                "essentials.grindstone", "essentials.smithingtable", "essentials.stonecutter",
+                "essentials.cartographytable", "essentials.loom"
+        ), diamondCos));
+
+        // Community / Special Ranks
+        g.put("Beta", new DefaultGroupSpec("Beta", "&8[&d✦ Beta&8] &r", "Gold", 90, List.of(
+                "badapple.maintenance.bypass", "collectible:hat:sculk_visor", "collectible:pet:axolotl_pal"
+        ), goldCos));
+        g.put("Champion", new DefaultGroupSpec("Champion", "&8[&6★ Champion&8] &r", "Diamond", 85, List.of(
+                "collectible:hat:dragon_visage", "collectible:outfit:solar_monarch"
+        ), diamondCos));
+
+        // Content Creators Track
+        g.put("Twitch", new DefaultGroupSpec("Twitch", "&8[&5&lTWITCH&r&8] &r", "Diamond", 75, List.of(
+                "collectible:gadget:firework_blaster", "collectible:pet:parrot_mate"
+        ), diamondCos));
+        g.put("YouTube", new DefaultGroupSpec("YouTube", "&8[&c&lYOUTUBE&r&8] &r", "Twitch", 70, List.of(
+                "collectible:outfit:crimson_valkyrie", "collectible:pet:panda_cub"
+        ), diamondCos));
+        g.put("Partner", new DefaultGroupSpec("Partner", "&8[&6&l✦ PARTNER&r&8] &r", "YouTube", 65, List.of(
+                "badapple.maintenance.bypass", "badapple.collectibles.all", "badapple.vanish"
+        ), staffCos));
+
+        // Builders Track
+        g.put("JrBuilder", new DefaultGroupSpec("JrBuilder", "&8[&2Jr. Builder&8] &r", "Diamond", 55, List.of(
+                "badapple.maintenance.bypass", "badapple.gamemode", "badapple.fly", "badapple.tp",
+                "minecraft.command.gamemode", "essentials.gamemode", "essentials.speed",
+                "worldedit.navigation.*", "worldedit.selection.*"
+        ), diamondCos));
+        g.put("Builder", new DefaultGroupSpec("Builder", "&8[&a&lBUILDER&r&8] &r", "JrBuilder", 50, List.of(
+                "badapple.staffchat", "worldedit.*", "voxelsniper.*",
+                "minecraft.command.fill", "minecraft.command.clone", "minecraft.command.setblock",
+                "essentials.ptime", "essentials.pweather", "essentials.hat", "essentials.item", "essentials.give"
+        ), staffCos));
+        g.put("Architect", new DefaultGroupSpec("Architect", "&8[&3&lARCHITECT&r&8] &r", "Builder", 45, List.of(
+                "badapple.worldsetup", "badapple.npc", "badapple.collectibles.all",
+                "minecraft.command.time", "minecraft.command.weather", "minecraft.command.summon"
+        ), staffCos));
+
+        // Moderation Team Track
+        g.put("Trainee", new DefaultGroupSpec("Trainee", "&8[&eTrainee&8] &r", "Diamond", 35, List.of(
+                "badapple.staffchat", "badapple.2fa", "badapple.maintenance.bypass",
+                "minecraft.command.kick", "essentials.mute", "essentials.kick",
+                "essentials.helpop.receive", "essentials.seen", "essentials.mute.notify", "essentials.kick.notify"
+        ), diamondCos));
+        g.put("Support", new DefaultGroupSpec("Support", "&8[&9Support&8] &r", "Trainee", 30, List.of(
+                "badapple.tp", "bukkit.command.tps", "paper.command.mspt",
+                "essentials.tp", "essentials.whois", "essentials.invsee"
+        ), diamondCos));
+        g.put("Mod", new DefaultGroupSpec("Mod", "&7[&6&lMOD&r&7] &r", "Support", 25, List.of(
+                "badapple.punish", "badapple.vanish", "badapple.bypass",
+                "minecraft.command.tp", "essentials.tempban", "essentials.vanish",
+                "essentials.tphere", "essentials.socialspy", "essentials.ban.notify"
+        ), staffCos));
+        g.put("SeniorMod", new DefaultGroupSpec("SeniorMod", "&8[&c&lSR. MOD&r&8] &r", "Mod", 18, List.of(
+                "badapple.broadcast", "badapple.chat", "badapple.fly.other",
+                "minecraft.command.ban", "minecraft.command.pardon", "minecraft.command.banlist",
+                "essentials.ban", "essentials.unban", "essentials.broadcast"
+        ), staffCos));
+        g.put("Admin", new DefaultGroupSpec("Admin", "&7[&4&lADMIN&r&7] &r", "SeniorMod", 10, List.of(
+                "badapple.admin", "badapple.tablist", "badapple.worldsetup", "badapple.setup", "badapple.npc", "badapple.testing",
+                "badapple.group", "badapple.gamemode", "badapple.gamemode.other",
+                "badapple.fly.other", "badapple.nickname.other", "badapple.chunkpregeneration",
+                "badapple.api", "badapple.collectibles.all",
+                "bukkit.command.plugins", "bukkit.command.version", "paper.command.*", "paper.bypass-players-limit",
+                "minecraft.command.gamemode", "minecraft.command.give", "minecraft.command.clear",
+                "minecraft.command.time", "minecraft.command.weather", "minecraft.command.difficulty",
+                "minecraft.command.gamerule", "minecraft.command.whitelist", "minecraft.command.ban",
+                "minecraft.command.ban-ip", "minecraft.command.pardon", "minecraft.command.pardon-ip",
+                "minecraft.command.banlist", "minecraft.command.summon", "minecraft.command.kill",
+                "minecraft.command.xp", "minecraft.command.enchant", "minecraft.command.effect",
+                "minecraft.command.locate", "minecraft.command.seed", "minecraft.command.setworldspawn",
+                "minecraft.command.spawnpoint", "minecraft.command.worldborder", "minecraft.command.title",
+                "minecraft.command.tellraw", "minecraft.command.playsound", "minecraft.command.particle",
+                "minecraft.command.fill", "minecraft.command.clone", "minecraft.command.setblock",
+                "minecraft.command.forceload", "minecraft.command.attribute", "minecraft.command.bossbar",
+                "minecraft.command.scoreboard", "minecraft.command.team", "minecraft.command.tag",
+                "minecraft.command.spreadplayers", "minecraft.command.spectate",
+                "essentials.ban", "essentials.unban", "essentials.banip", "essentials.unbanip",
+                "essentials.gamemode", "essentials.gamemode.all", "essentials.tp", "essentials.tp.others",
+                "essentials.give", "essentials.item", "essentials.time", "essentials.time.set",
+                "essentials.weather", "essentials.broadcast", "essentials.gc", "essentials.fly",
+                "essentials.fly.others", "essentials.god", "essentials.speed",
+                "essentials.heal.others", "essentials.feed.others",
+                "chunky.*", "viaversion.admin", "geyser.command.*", "spark"
+        ), staffCos));
+
+        // Developers Track (no '*' wildcard; '*' belongs strictly to the Ghost Server Owner role)
+        g.put("JrDev", new DefaultGroupSpec("JrDev", "&8[&dJr. Dev&8] &r", "Diamond", 8, List.of(
+                "badapple.staffchat", "badapple.2fa", "badapple.maintenance.bypass", "badapple.testing",
+                "badapple.gamemode", "badapple.fly", "badapple.tp",
+                "bukkit.command.tps", "paper.command.mspt", "bukkit.command.plugins", "bukkit.command.version", "spark"
+        ), staffCos));
+        g.put("Developer", new DefaultGroupSpec("Developer", "&7[&d&lDEV&r&7] &r", "JrDev", 5, List.of(
+                "badapple.dev", "badapple.admin", "badapple.tablist", "badapple.chat",
+                "badapple.worldsetup", "badapple.setup", "badapple.npc", "badapple.group", "badapple.chunkpregeneration",
+                "badapple.api", "badapple.collectibles.all",
+                "paper.command.*", "chunky.*", "viaversion.admin", "geyser.command.*"
+        ), staffCos));
+        g.put("SeniorDev", new DefaultGroupSpec("SeniorDev", "&8[&5&l✦ SR. DEV&r&8] &r", "Developer", 3, List.of(
+                "badapple.*", "spark.*", "worldedit.*", "paper.bypass-players-limit",
+                "minecraft.command.gamemode", "minecraft.command.give", "minecraft.command.clear",
+                "minecraft.command.time", "minecraft.command.weather", "minecraft.command.gamerule",
+                "minecraft.command.whitelist", "minecraft.command.summon", "minecraft.command.kill",
+                "minecraft.command.fill", "minecraft.command.clone", "minecraft.command.setblock",
+                "minecraft.command.attribute", "minecraft.command.scoreboard", "minecraft.command.team"
+        ), staffCos));
+
+        DEFAULT_GROUPS = Collections.unmodifiableMap(g);
+        Map<String, List<String>> pMap = new LinkedHashMap<>();
+        for (var entry : g.entrySet()) {
+            pMap.put(entry.getKey(), entry.getValue().permissions());
+        }
+        DEFAULT_GROUP_PERMISSIONS = Collections.unmodifiableMap(pMap);
+
+        Map<String, List<String>> tracks = new LinkedHashMap<>();
+        tracks.put("users", List.of("Copper", "Iron", "Gold", "Emerald", "Diamond"));
+        tracks.put("creators", List.of("Twitch", "YouTube", "Partner"));
+        tracks.put("builders", List.of("JrBuilder", "Builder", "Architect"));
+        tracks.put("moderation", List.of("Trainee", "Support", "Mod", "SeniorMod", "Admin"));
+        tracks.put("developers", List.of("JrDev", "Developer", "SeniorDev"));
+        DEFAULT_TRACKS = Collections.unmodifiableMap(tracks);
+    }
+
+    public static List<String> stripGlobalWildcard(List<String> permissions) {
+        List<String> out = new ArrayList<>();
+        if (permissions == null) return out;
+        for (String p : permissions) {
+            if (p == null) continue;
+            String trimmed = p.trim();
+            if (trimmed.isEmpty() || "*".equals(trimmed)) continue;
+            if (!out.contains(trimmed)) out.add(trimmed);
+        }
+        return out;
     }
 
     public static void setStorage(SqlStorage sqlStorage) {
@@ -134,18 +301,42 @@ public final class GroupConfig {
             GROUP_CACHE.clear();
             for (var entry : remote.entrySet()) {
                 SqlStorage.StoredGroup g = entry.getValue();
-                List<String> defaults = DEFAULT_GROUP_PERMISSIONS.get(g.name());
-                List<String> mergedPerms = defaults != null
-                        ? mergeValues(defaults, g.permissions())
-                        : dedupePreserveOrder(g.permissions());
-                GroupRecord record = new GroupRecord(g.name(), g.prefix(), g.inherits(), g.weight(), mergedPerms, g.cosmetics());
+                DefaultGroupSpec spec = DEFAULT_GROUPS.get(g.name());
+                List<String> sanitizedRemote = stripGlobalWildcard(g.permissions());
+                List<String> mergedPerms = spec != null
+                        ? mergeValues(spec.permissions(), sanitizedRemote)
+                        : sanitizedRemote;
+                String inherits = g.inherits();
+                int weight = g.weight();
+                if (spec != null && isLegacyHierarchy(g.name(), inherits, weight)) {
+                    inherits = spec.inherits();
+                    weight = spec.weight();
+                }
+                GroupRecord record = new GroupRecord(g.name(), g.prefix(), inherits, weight, mergedPerms, g.cosmetics());
                 GROUP_CACHE.put(entry.getKey(), record);
-                if (!mergedPerms.equals(g.permissions())) {
+                if (!mergedPerms.equals(g.permissions()) || !inherits.equals(g.inherits()) || weight != g.weight()) {
                     storage.saveGroup(toStoredGroup(record));
                     saveRecordToYaml(record);
                 }
             }
+            for (DefaultGroupSpec spec : DEFAULT_GROUPS.values()) {
+                String key = spec.name().toLowerCase(Locale.ROOT);
+                if (!GROUP_CACHE.containsKey(key)) {
+                    GroupRecord record = new GroupRecord(spec.name(), spec.prefix(), spec.inherits(), spec.weight(),
+                            new ArrayList<>(spec.permissions()), new ArrayList<>(spec.cosmetics()));
+                    GROUP_CACHE.put(key, record);
+                    saveRecordToYaml(record);
+                    storage.saveGroup(toStoredGroup(record));
+                }
+            }
         }
+    }
+
+    private static boolean isLegacyHierarchy(String name, String inherits, int weight) {
+        if ("Developer".equalsIgnoreCase(name)) return "Admin".equalsIgnoreCase(inherits) || weight == 1;
+        if ("Admin".equalsIgnoreCase(name)) return "Mod".equalsIgnoreCase(inherits);
+        if ("Mod".equalsIgnoreCase(name)) return "Diamond".equalsIgnoreCase(inherits) || weight == 20;
+        return false;
     }
 
     private static void saveRecordToYaml(GroupRecord record) {
@@ -176,9 +367,9 @@ public final class GroupConfig {
                         || !existing.prefix.equals(g.prefix())
                         || !existing.inherits.equals(g.inherits())
                         || existing.weight != Math.max(1, g.weight())
-                        || !existing.permissions.equals(g.permissions())
+                        || !existing.permissions.equals(stripGlobalWildcard(g.permissions()))
                         || !existing.cosmetics.equals(g.cosmetics())) {
-                    GROUP_CACHE.put(key, new GroupRecord(g.name(), g.prefix(), g.inherits(), g.weight(), g.permissions(), g.cosmetics()));
+                    GROUP_CACHE.put(key, new GroupRecord(g.name(), g.prefix(), g.inherits(), g.weight(), stripGlobalWildcard(g.permissions()), g.cosmetics()));
                     changed = true;
                 }
             }
@@ -229,71 +420,41 @@ public final class GroupConfig {
                     yaml.getString("prefix", ""),
                     yaml.getString("inherits", ""),
                     yaml.getInt("weight", 100),
-                    yaml.getStringList("permissions"),
+                    stripGlobalWildcard(yaml.getStringList("permissions")),
                     dedupePreserveOrder(yaml.getStringList("cosmetics"))
             ));
         }
     }
 
     private static void ensureDefaultGroupMetadata() {
-        Map<String, List<String>> defaultCosmetics = new HashMap<>();
-        defaultCosmetics.put("Admin", Arrays.asList(
-                "trail: staff_glow", "particle: starfall", "trail: arc_prism", "particle: crystal_bloom",
-                "trail: ember_run", "particle: spark_burst", "wing: staff_wings", "wing: copper_wings",
-                "wing: iron_wings", "wing: gold_wings", "wing: emerald_wings", "wing: diamond_wings"
-        ));
-        defaultCosmetics.put("Mod", defaultCosmetics.get("Admin"));
-        defaultCosmetics.put("Developer", Arrays.asList(
-                "trail: staff_glow", "particle: starfall", "trail: arc_prism", "particle: crystal_bloom",
-                "trail: ember_run", "particle: spark_burst", "trail: aether_aura", "particle: rainbow_rush",
-                "wing: staff_wings", "wing: copper_wings", "wing: iron_wings", "wing: gold_wings",
-                "wing: emerald_wings", "wing: diamond_wings"
-        ));
-        defaultCosmetics.put("Copper", Arrays.asList("trail: ember_run", "particle: spark_burst", "wing: copper_wings"));
-        defaultCosmetics.put("Iron", Arrays.asList("trail: ember_run", "particle: spark_burst", "trail: mist_vapor", "particle: ring_of_fate", "wing: iron_wings"));
-        defaultCosmetics.put("Gold", Arrays.asList("trail: ember_run", "particle: spark_burst", "trail: mist_vapor", "particle: ring_of_fate", "trail: gold_dust", "particle: coin_burst", "wing: gold_wings"));
-        defaultCosmetics.put("Emerald", Arrays.asList("trail: ember_run", "particle: spark_burst", "trail: mist_vapor", "particle: ring_of_fate", "trail: gold_dust", "particle: coin_burst", "trail: emerald_swirl", "particle: emerald_bloom", "wing: emerald_wings"));
-        defaultCosmetics.put("Diamond", Arrays.asList("trail: ember_run", "particle: spark_burst", "trail: mist_vapor", "particle: ring_of_fate", "trail: gold_dust", "particle: coin_burst", "trail: emerald_swirl", "particle: emerald_bloom", "trail: arc_prism", "particle: crystal_bloom", "wing: diamond_wings"));
-
-        String[][] defaults = {
-                {"Admin", "&7[&4&lADMIN&r&7] &r", "Mod", "10"},
-                {"Mod", "&7[&6&lMOD&r&7] &r", "Diamond", "20"},
-                {"Developer", "&7[&d&lDEV&r&7] &r", "Admin", "1"},
-                {"Copper", "&8[&6Copper&8] &r", "", "500"},
-                {"Iron", "&8[&7Iron&8] &r", "Copper", "400"},
-                {"Gold", "&8[&eGold&8] &r", "Iron", "300"},
-                {"Emerald", "&8[&aEmerald&8] &r", "Gold", "200"},
-                {"Diamond", "&8[&bDiamond&8] &r", "Emerald", "100"}
-        };
-
-        for (String[] group : defaults) {
-            String groupName = group[0];
+        for (DefaultGroupSpec spec : DEFAULT_GROUPS.values()) {
+            String groupName = spec.name();
             File groupFile = new File(getGroupsFolder(), groupName + ".yml");
             YamlConfiguration yaml = groupFile.exists() ? YamlConfiguration.loadConfiguration(groupFile) : new YamlConfiguration();
-            List<String> defaultCosmeticValues = defaultCosmetics.getOrDefault(groupName, Collections.emptyList());
-            List<String> defaultPerms = DEFAULT_GROUP_PERMISSIONS.getOrDefault(groupName, Collections.emptyList());
 
             if (!groupFile.exists()) {
-                yaml.set("prefix", group[1]);
-                yaml.set("inherits", group[2]);
-                yaml.set("weight", Integer.parseInt(group[3]));
-                yaml.set("permissions", new ArrayList<>(defaultPerms));
-                yaml.set("cosmetics", defaultCosmeticValues);
+                yaml.set("prefix", spec.prefix());
+                yaml.set("inherits", spec.inherits());
+                yaml.set("weight", spec.weight());
+                yaml.set("permissions", new ArrayList<>(spec.permissions()));
+                yaml.set("cosmetics", new ArrayList<>(spec.cosmetics()));
             } else {
                 if (yaml.getString("prefix") == null || yaml.getString("prefix").trim().isEmpty()) {
-                    yaml.set("prefix", group[1]);
+                    yaml.set("prefix", spec.prefix());
                 }
-                if (yaml.getString("inherits") == null || yaml.getString("inherits").trim().isEmpty()) {
-                    yaml.set("inherits", group[2]);
+                String curInherits = yaml.getString("inherits", "");
+                int curWeight = yaml.getInt("weight", 0);
+                if (curInherits == null || curInherits.trim().isEmpty() || isLegacyHierarchy(groupName, curInherits, curWeight)) {
+                    yaml.set("inherits", spec.inherits());
                 }
-                if (yaml.getInt("weight", 0) <= 0) {
-                    yaml.set("weight", Integer.parseInt(group[3]));
+                if (curWeight <= 0 || isLegacyHierarchy(groupName, curInherits, curWeight)) {
+                    yaml.set("weight", spec.weight());
                 }
-                yaml.set("permissions", mergeValues(defaultPerms, yaml.getStringList("permissions")));
-                yaml.set("cosmetics", mergeValues(defaultCosmeticValues, yaml.getStringList("cosmetics")));
+                yaml.set("permissions", mergeValues(spec.permissions(), stripGlobalWildcard(yaml.getStringList("permissions"))));
+                yaml.set("cosmetics", mergeValues(spec.cosmetics(), yaml.getStringList("cosmetics")));
             }
 
-            yaml.set("permissions", dedupePreserveOrder(yaml.getStringList("permissions")));
+            yaml.set("permissions", stripGlobalWildcard(yaml.getStringList("permissions")));
             yaml.set("cosmetics", dedupePreserveOrder(yaml.getStringList("cosmetics")));
             try {
                 yaml.save(groupFile);
@@ -472,7 +633,7 @@ public final class GroupConfig {
         GroupRecord record = getRecord(groupName);
         if (record == null || permission == null) return;
         String node = permission.trim();
-        if (node.isEmpty() || record.permissions.contains(node)) return;
+        if (node.isEmpty() || "*".equals(node) || record.permissions.contains(node)) return;
         record.permissions.add(node);
         saveRecord(record);
     }
@@ -502,23 +663,14 @@ public final class GroupConfig {
             return new ArrayList<>();
         }
         List<String> effective = new ArrayList<>();
-        if (group.equalsIgnoreCase("Developer") || group.equalsIgnoreCase("Dev")) {
-            for (String otherGroup : getGroups()) {
-                if (!otherGroup.equalsIgnoreCase(group)) {
-                    for (String perm : getEffectivePermissions(otherGroup, new HashSet<>(visited))) {
-                        if (!effective.contains(perm)) effective.add(perm);
-                    }
-                }
-            }
-        }
         String inherited = getParentGroup(group);
         if (!inherited.isEmpty()) {
             for (String perm : getEffectivePermissions(inherited, new HashSet<>(visited))) {
-                if (!effective.contains(perm)) effective.add(perm);
+                if (!"*".equals(perm) && !effective.contains(perm)) effective.add(perm);
             }
         }
         for (String permission : getPermissions(group)) {
-            if (!effective.contains(permission)) effective.add(permission);
+            if (!"*".equals(permission) && !effective.contains(permission)) effective.add(permission);
         }
         return effective;
     }
@@ -566,35 +718,27 @@ public final class GroupConfig {
     public static void ensureTracksLoaded() {
         File tracksFolder = getTracksFolder();
         if (!tracksFolder.exists()) tracksFolder.mkdirs();
+
+        File legacyStaffTrack = new File(tracksFolder, "staff.yml");
+        if (legacyStaffTrack.isFile()) legacyStaffTrack.delete();
+
         loadAllTracksIntoCache();
         tracksLoaded = true;
 
-        if (TRACK_CACHE.isEmpty()) {
-            createTrack("staff", Arrays.asList("Mod", "Admin", "Developer"));
-        } else {
-            String staffTrack = resolveTrackName("staff");
-            if (staffTrack != null) {
-                List<String> groups = getTrackGroups(staffTrack);
-                boolean changed = false;
-                for (String group : Arrays.asList("Mod", "Admin", "Developer")) {
-                    if (!groups.contains(group)) {
-                        groups.add(group);
-                        changed = true;
-                    }
-                }
-                if (changed) {
-                    TRACK_CACHE.put(staffTrack.toLowerCase(Locale.ROOT), new ArrayList<>(groups));
-                    saveTrackList(staffTrack, groups);
-                    applyTrackInheritance(staffTrack, groups);
-                }
+        TRACK_CACHE.remove("staff");
+        if (storage != null && storage.isEnabled()) {
+            storage.deleteTrack("staff");
+        }
+
+        for (var entry : DEFAULT_TRACKS.entrySet()) {
+            if (resolveTrackName(entry.getKey()) == null) {
+                createTrack(entry.getKey(), entry.getValue());
             }
         }
 
-        if (resolveTrackName("users") == null) {
-            createTrack("users", Arrays.asList("Copper", "Iron", "Gold", "Emerald", "Diamond"));
-        }
         if (storage != null && storage.isEnabled()) {
             Map<String, List<String>> remote = storage.loadAllTracks();
+            remote.remove("staff");
             if (remote.isEmpty()) {
                 for (String track : getTracks()) {
                     storage.saveTrack(track, getTrackGroups(track));
@@ -603,6 +747,14 @@ public final class GroupConfig {
                 TRACK_CACHE.clear();
                 for (var entry : remote.entrySet()) {
                     TRACK_CACHE.put(entry.getKey().toLowerCase(Locale.ROOT), new ArrayList<>(entry.getValue()));
+                }
+                for (var entry : DEFAULT_TRACKS.entrySet()) {
+                    String key = entry.getKey().toLowerCase(Locale.ROOT);
+                    if (!TRACK_CACHE.containsKey(key)) {
+                        TRACK_CACHE.put(key, new ArrayList<>(entry.getValue()));
+                        saveTrackList(entry.getKey(), entry.getValue());
+                        storage.saveTrack(entry.getKey(), entry.getValue());
+                    }
                 }
             }
         }

@@ -1,15 +1,25 @@
 package com.krumpy1337.badapple.Global;
 
 import com.krumpy1337.badapple.BadApple;
+import com.krumpy1337.badapple.Local.Collectibles.CollectiblesManager;
 import com.krumpy1337.badapple.Local.Commands.BroadcastCommand;
 import com.krumpy1337.badapple.Local.Commands.ChatMenuCommand;
 import com.krumpy1337.badapple.Local.Commands.GroupMenuCommand;
+import com.krumpy1337.badapple.Local.Commands.MyProfileCommand;
 import com.krumpy1337.badapple.Local.Commands.PluginsMenuCommand;
 import com.krumpy1337.badapple.Local.Commands.PrivateMessageCommand;
+import com.krumpy1337.badapple.Local.Commands.ServerBioCommand;
 import com.krumpy1337.badapple.Local.Commands.StaffChatCommand;
+import com.krumpy1337.badapple.Local.Commands.TablistMenuCommand;
+import com.krumpy1337.badapple.Local.Management.VerboseLogger;
+import com.krumpy1337.badapple.Local.NPC.NpcStudioCommand;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
+import com.krumpy1337.badapple.Local.Permissions.StaffTwoFactorManager;
 import com.krumpy1337.badapple.Local.Permissions.VanishManager;
 import com.krumpy1337.badapple.Local.PreGeneration.ChunkMenuCommand;
+import com.krumpy1337.badapple.Local.Social.FriendManager;
+import com.krumpy1337.badapple.Local.Social.GuildManager;
+import com.krumpy1337.badapple.Local.Social.PartyManager;
 import com.krumpy1337.badapple.Local.Storage.SqlStorage;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
@@ -43,10 +53,24 @@ public class ChatListener implements Listener {
     private final AtomicLong lastSeenChatId = new AtomicLong(0L);
     private final Map<UUID, Long> lastChatAt = new ConcurrentHashMap<>();
     private final Map<UUID, LastMessageRecord> lastMessages = new ConcurrentHashMap<>();
+    private CollectiblesManager collectiblesManager;
+    private MyProfileCommand myProfileCommand;
+    private FriendManager friendManager;
+    private PartyManager partyManager;
+    private GuildManager guildManager;
 
     public ChatListener(BadApple plugin, SqlStorage sqlStorage) {
         this.plugin = plugin;
         this.sqlStorage = sqlStorage;
+    }
+
+    public void setSocialHooks(CollectiblesManager collectiblesManager, MyProfileCommand myProfileCommand,
+                               FriendManager friendManager, PartyManager partyManager, GuildManager guildManager) {
+        this.collectiblesManager = collectiblesManager;
+        this.myProfileCommand = myProfileCommand;
+        this.friendManager = friendManager;
+        this.partyManager = partyManager;
+        this.guildManager = guildManager;
     }
 
     public boolean isCrossServerChatEnabled() {
@@ -90,6 +114,11 @@ public class ChatListener implements Listener {
                         }
                         case "broadcast" -> Bukkit.getScheduler().runTask(plugin, () ->
                                 BroadcastCommand.displayBroadcastLocal(rec.message()));
+                        case "social" -> {
+                            if (friendManager != null) friendManager.handleSocialRelay(rec);
+                            if (partyManager != null) partyManager.handleSocialRelay(rec);
+                            if (guildManager != null) guildManager.handleSocialRelay(rec);
+                        }
                         default -> {
                             if (isCrossServerChatEnabled()) {
                                 broadcastFormatted(rec.serverName(), rec.senderName(), rec.senderName(),
@@ -102,13 +131,25 @@ public class ChatListener implements Listener {
         });
     }
 
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
     public void chat(AsyncPlayerChatEvent chatEvent) {
         Player player = chatEvent.getPlayer();
+        if (chatEvent.isCancelled() || StaffTwoFactorManager.isLocked(player)) {
+            chatEvent.setCancelled(true);
+            return;
+        }
         if (GroupMenuCommand.hasPendingInput(player)
                 || ChunkMenuCommand.hasPendingInput(player)
                 || PluginsMenuCommand.hasPendingInput(player)
-                || ChatMenuCommand.hasPendingInput(player)) {
+                || ChatMenuCommand.hasPendingInput(player)
+                || NpcStudioCommand.hasPendingInput(player)
+                || ServerBioCommand.hasPendingInput(player)
+                || (collectiblesManager != null && collectiblesManager.hasPendingInput(player))
+                || (myProfileCommand != null && myProfileCommand.hasPendingInput(player))
+                || (friendManager != null && friendManager.hasPendingInput(player))
+                || (partyManager != null && partyManager.hasPendingInput(player))
+                || (guildManager != null && guildManager.hasPendingInput(player))
+                || TablistMenuCommand.hasPendingInput(player)) {
             chatEvent.setCancelled(true);
             return;
         }
@@ -177,9 +218,10 @@ public class ChatListener implements Listener {
         lastMessages.put(player.getUniqueId(), new LastMessageRecord(msg.trim().toLowerCase(Locale.ROOT), now));
         chatEvent.setCancelled(true);
 
-        String groupName = groupManager.getGroup(player);
-        String rankName = (groupName == null || groupName.isEmpty()) ? "Player" : groupName;
-        String prefixText = groupManager.groupPrefix(groupName);
+        boolean isTesting = groupManager.isTesting(player);
+        String realGroup = groupManager.getRealGroup(player);
+        String realRankName = (realGroup == null || realGroup.isEmpty()) ? "Player" : realGroup;
+        String realPrefixText = groupManager.groupPrefix(realGroup);
         String suffixText = groupManager.getUserSuffix(player);
         String displayName = player.getDisplayName();
         boolean canUseColors = plugin.getConfig().getBoolean("chat.allow-player-colors", false)
@@ -188,7 +230,19 @@ public class ChatListener implements Listener {
 
         boolean crossServer = isCrossServerChatEnabled();
         String serverTag = crossServer ? resolveDisplayServerName() : null;
-        broadcastFormatted(serverTag, player.getName(), displayName, rankName, prefixText, suffixText, msg, canUseColors);
+        if (isTesting) {
+            String testGroup = groupManager.getGroup(player);
+            String testRank = (testGroup == null || testGroup.isEmpty()) ? "Player" : testGroup;
+            String testPrefix = groupManager.formatTestingPrefix(testRank);
+            Component localTestingMsg = buildMessageComponent(
+                    serverTag, player.getName(), displayName, testRank, testPrefix, suffixText, msg, false, canUseColors);
+            player.sendMessage(localTestingMsg);
+            broadcastFormattedExcluding(player.getUniqueId(), serverTag, player.getName(), displayName,
+                    realRankName, realPrefixText, suffixText, msg, canUseColors);
+        } else {
+            broadcastFormatted(serverTag, player.getName(), displayName, realRankName, realPrefixText, suffixText, msg, canUseColors);
+        }
+        VerboseLogger.log("CHAT", player.getName() + " [" + (isTesting ? "testing:" + groupManager.getGroup(player) : realRankName) + "]: " + msg);
         notifyMentions(player, msg, bypasses);
 
         if (crossServer && sqlStorage != null && sqlStorage.isPostgres()) {
@@ -198,8 +252,8 @@ public class ChatListener implements Listener {
                     "",
                     player.getUniqueId().toString(),
                     player.getName(),
-                    rankName,
-                    prefixText,
+                    realRankName,
+                    realPrefixText,
                     suffixText == null ? "" : suffixText.trim(),
                     msg
             );
@@ -216,7 +270,9 @@ public class ChatListener implements Listener {
     public Component buildPreviewComponent(Player viewer) {
         String groupName = groupManager.getGroup(viewer);
         String rankName = (groupName == null || groupName.isEmpty()) ? "Player" : groupName;
-        String prefixText = groupManager.groupPrefix(groupName);
+        String prefixText = groupManager.isTesting(viewer)
+                ? groupManager.formatTestingPrefix(rankName)
+                : groupManager.groupPrefix(groupName);
         String suffixText = groupManager.getUserSuffix(viewer);
         String serverTag = isCrossServerChatEnabled() ? resolveDisplayServerName() : null;
         return buildMessageComponent(serverTag, viewer.getName(), viewer.getDisplayName(), rankName,
@@ -241,12 +297,18 @@ public class ChatListener implements Listener {
 
     private void broadcastFormatted(String serverTagOrNull, String senderName, String displayName, String groupName,
                                     String prefixText, String suffixText, String message, boolean canUseColors) {
+        broadcastFormattedExcluding(null, serverTagOrNull, senderName, displayName, groupName, prefixText, suffixText, message, canUseColors);
+    }
+
+    private void broadcastFormattedExcluding(UUID excludeUuid, String serverTagOrNull, String senderName, String displayName, String groupName,
+                                             String prefixText, String suffixText, String message, boolean canUseColors) {
         Component playerMessage = buildMessageComponent(
                 serverTagOrNull, senderName, displayName, groupName, prefixText, suffixText, message, false, canUseColors);
         Component staffMessage = buildMessageComponent(
                 serverTagOrNull, senderName, displayName, groupName, prefixText, suffixText, message, true, canUseColors);
 
         for (Player recipient : Bukkit.getOnlinePlayers()) {
+            if (excludeUuid != null && excludeUuid.equals(recipient.getUniqueId())) continue;
             recipient.sendMessage(groupManager.isStaff(recipient) ? staffMessage : playerMessage);
         }
         Bukkit.getConsoleSender().sendMessage(playerMessage);
@@ -267,6 +329,10 @@ public class ChatListener implements Listener {
                 ? Component.empty()
                 : TextUtil.parse(prefixText)
                 .hoverEvent(HoverEvent.showText(Component.text("Group: " + groupDisplay)));
+
+        Player onlineSender = Bukkit.getPlayerExact(senderName);
+        String guildTag = onlineSender == null ? "" : GuildManager.getCachedChatTag(onlineSender.getUniqueId());
+        Component guildComp = guildTag.isEmpty() ? Component.empty() : TextUtil.parse(guildTag);
 
         boolean showNicks = plugin.getConfig().getBoolean("chat.show-nicknames", true);
         String nameColor = plugin.getConfig().getString("chat.name-color", "&f");
@@ -298,7 +364,7 @@ public class ChatListener implements Listener {
                         "Group: " + groupDisplay + "\nClick to message @" + senderName)))
                 .clickEvent(ClickEvent.suggestCommand("/msg " + senderName + " "));
 
-        return serverComp.append(prefixComp).append(interactiveName).append(separator).append(messageComp);
+        return serverComp.append(guildComp).append(prefixComp).append(interactiveName).append(separator).append(messageComp);
     }
 
     private record LastMessageRecord(String normalizedMessage, long timestamp) {}

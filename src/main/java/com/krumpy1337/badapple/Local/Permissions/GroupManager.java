@@ -1,5 +1,7 @@
 package com.krumpy1337.badapple.Local.Permissions;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.krumpy1337.badapple.BadApple;
@@ -32,6 +34,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class GroupManager extends Groups {
     private static final ConcurrentHashMap<UUID, PlayerProfile> PLAYER_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<UUID, String> TESTING_GROUPS = new ConcurrentHashMap<>();
     private static final ExecutorService YAML_WRITER = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "BadApple-YAML-Writer");
         t.setDaemon(true);
@@ -67,6 +70,18 @@ public class GroupManager extends Groups {
         boolean doubleJumpEnabled = true;
         boolean privateMessagesEnabled = true;
         boolean lobbySpeedEnabled = false;
+        String staffPinHash = "";
+        String language = "en";
+        Map<String, String> socialLinks = new HashMap<>();
+        String equippedHat = "";
+        String equippedOutfit = "";
+        String equippedGadget = "";
+        String activePet = "";
+        String petCustomName = "";
+        boolean petSitting = false;
+        List<String> achievements = new ArrayList<>();
+        String customTabName = "";
+        boolean serverOwner = false;
         volatile boolean dirty = false;
     }
 
@@ -121,12 +136,53 @@ public class GroupManager extends Groups {
                 profile.doubleJumpEnabled = yaml.getBoolean("pref-double-jump", true);
                 profile.privateMessagesEnabled = yaml.getBoolean("pref-allow-msg", true);
                 profile.lobbySpeedEnabled = yaml.getBoolean("pref-lobby-speed", false);
+                profile.staffPinHash = yaml.getString("staff-pin-hash", "");
+                profile.language = yaml.getString("language", "en");
+                profile.equippedHat = yaml.getString("equipped-hat", "");
+                profile.equippedOutfit = yaml.getString("equipped-outfit", "");
+                profile.equippedGadget = yaml.getString("equipped-gadget", "");
+                profile.activePet = yaml.getString("active-pet", "");
+                profile.petCustomName = yaml.getString("pet-custom-name", "");
+                profile.petSitting = yaml.getBoolean("pet-sitting", false);
+                profile.customTabName = yaml.getString("custom-tab-name", "");
+                profile.serverOwner = yaml.getBoolean("server-owner", false);
+                List<String> ach = yaml.getStringList("achievements");
+                if (ach != null) profile.achievements = new ArrayList<>(ach);
+                var socSec = yaml.getConfigurationSection("social-links");
+                if (socSec != null) {
+                    for (String k : socSec.getKeys(false)) {
+                        String v = socSec.getString(k, "");
+                        if (v != null && !v.isBlank()) profile.socialLinks.put(k, v);
+                    }
+                }
                 if (storage != null && storage.isEnabled()) {
                     storage.savePlayer(toStoredPlayer(id, profile));
                 }
             }
+            if (!profile.serverOwner && isConfiguredOwner(id, profile.name)) {
+                profile.serverOwner = true;
+            }
             return profile;
         });
+    }
+
+    private static boolean isConfiguredOwner(UUID uuid, String name) {
+        try {
+            BadApple plugin = BadApple.getPlugin(BadApple.class);
+            if (plugin == null) return false;
+            List<String> list = plugin.getConfig().getStringList("security.server-owners");
+            if (list.isEmpty()) return false;
+            String uid = uuid != null ? uuid.toString() : "";
+            for (String entry : list) {
+                if (entry == null || entry.isBlank()) continue;
+                String t = entry.trim();
+                if ((!uid.isEmpty() && t.equalsIgnoreCase(uid))
+                        || (name != null && !name.isBlank() && t.equalsIgnoreCase(name.trim()))) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return false;
     }
 
     private static String encodePreferencesJson(PlayerProfile profile) {
@@ -136,6 +192,30 @@ public class GroupManager extends Groups {
         obj.addProperty("doubleJumpEnabled", profile.doubleJumpEnabled);
         obj.addProperty("privateMessagesEnabled", profile.privateMessagesEnabled);
         obj.addProperty("lobbySpeedEnabled", profile.lobbySpeedEnabled);
+        if (profile.staffPinHash != null && !profile.staffPinHash.isEmpty()) {
+            obj.addProperty("staffPinHash", profile.staffPinHash);
+        }
+        if (profile.language != null && !profile.language.isEmpty()) obj.addProperty("language", profile.language);
+        if (profile.equippedHat != null && !profile.equippedHat.isEmpty()) obj.addProperty("equippedHat", profile.equippedHat);
+        if (profile.equippedOutfit != null && !profile.equippedOutfit.isEmpty()) obj.addProperty("equippedOutfit", profile.equippedOutfit);
+        if (profile.equippedGadget != null && !profile.equippedGadget.isEmpty()) obj.addProperty("equippedGadget", profile.equippedGadget);
+        if (profile.activePet != null && !profile.activePet.isEmpty()) obj.addProperty("activePet", profile.activePet);
+        if (profile.petCustomName != null && !profile.petCustomName.isEmpty()) obj.addProperty("petCustomName", profile.petCustomName);
+        if (profile.petSitting) obj.addProperty("petSitting", true);
+        if (profile.customTabName != null && !profile.customTabName.isEmpty()) obj.addProperty("customTabName", profile.customTabName);
+        if (profile.serverOwner) obj.addProperty("serverOwner", true);
+        if (profile.socialLinks != null && !profile.socialLinks.isEmpty()) {
+            JsonObject soc = new JsonObject();
+            for (var e : profile.socialLinks.entrySet()) {
+                if (e.getValue() != null && !e.getValue().isBlank()) soc.addProperty(e.getKey(), e.getValue());
+            }
+            obj.add("socialLinks", soc);
+        }
+        if (profile.achievements != null && !profile.achievements.isEmpty()) {
+            JsonArray arr = new JsonArray();
+            for (String a : profile.achievements) arr.add(a);
+            obj.add("achievements", arr);
+        }
         return obj.toString();
     }
 
@@ -150,6 +230,28 @@ public class GroupManager extends Groups {
             if (obj.has("doubleJumpEnabled")) profile.doubleJumpEnabled = obj.get("doubleJumpEnabled").getAsBoolean();
             if (obj.has("privateMessagesEnabled")) profile.privateMessagesEnabled = obj.get("privateMessagesEnabled").getAsBoolean();
             if (obj.has("lobbySpeedEnabled")) profile.lobbySpeedEnabled = obj.get("lobbySpeedEnabled").getAsBoolean();
+            if (obj.has("staffPinHash")) profile.staffPinHash = obj.get("staffPinHash").getAsString();
+            if (obj.has("language")) profile.language = obj.get("language").getAsString();
+            if (obj.has("equippedHat")) profile.equippedHat = obj.get("equippedHat").getAsString();
+            if (obj.has("equippedOutfit")) profile.equippedOutfit = obj.get("equippedOutfit").getAsString();
+            if (obj.has("equippedGadget")) profile.equippedGadget = obj.get("equippedGadget").getAsString();
+            if (obj.has("activePet")) profile.activePet = obj.get("activePet").getAsString();
+            if (obj.has("petCustomName")) profile.petCustomName = obj.get("petCustomName").getAsString();
+            if (obj.has("petSitting")) profile.petSitting = obj.get("petSitting").getAsBoolean();
+            if (obj.has("customTabName")) profile.customTabName = obj.get("customTabName").getAsString();
+            if (obj.has("serverOwner")) profile.serverOwner = obj.get("serverOwner").getAsBoolean();
+            if (obj.has("socialLinks") && obj.get("socialLinks").isJsonObject()) {
+                profile.socialLinks.clear();
+                for (var e : obj.getAsJsonObject("socialLinks").entrySet()) {
+                    profile.socialLinks.put(e.getKey(), e.getValue().getAsString());
+                }
+            }
+            if (obj.has("achievements") && obj.get("achievements").isJsonArray()) {
+                profile.achievements.clear();
+                for (JsonElement a : obj.getAsJsonArray("achievements")) {
+                    profile.achievements.add(a.getAsString());
+                }
+            }
         } catch (Exception ignored) { }
     }
 
@@ -234,6 +336,18 @@ public class GroupManager extends Groups {
         final boolean doubleJumpEnabled = profile.doubleJumpEnabled;
         final boolean privateMessagesEnabled = profile.privateMessagesEnabled;
         final boolean lobbySpeedEnabled = profile.lobbySpeedEnabled;
+        final String staffPinHash = profile.staffPinHash == null ? "" : profile.staffPinHash;
+        final String language = profile.language == null ? "en" : profile.language;
+        final Map<String, String> socialLinks = new HashMap<>(profile.socialLinks);
+        final String equippedHat = profile.equippedHat == null ? "" : profile.equippedHat;
+        final String equippedOutfit = profile.equippedOutfit == null ? "" : profile.equippedOutfit;
+        final String equippedGadget = profile.equippedGadget == null ? "" : profile.equippedGadget;
+        final String activePet = profile.activePet == null ? "" : profile.activePet;
+        final String petCustomName = profile.petCustomName == null ? "" : profile.petCustomName;
+        final boolean petSitting = profile.petSitting;
+        final List<String> achievements = new ArrayList<>(profile.achievements);
+        final String customTabName = profile.customTabName == null ? "" : profile.customTabName;
+        final boolean serverOwner = profile.serverOwner;
 
         YAML_WRITER.submit(() -> {
             File file = playerFile(uuid);
@@ -257,6 +371,18 @@ public class GroupManager extends Groups {
             yaml.set("pref-double-jump", doubleJumpEnabled);
             yaml.set("pref-allow-msg", privateMessagesEnabled);
             yaml.set("pref-lobby-speed", lobbySpeedEnabled);
+            yaml.set("staff-pin-hash", staffPinHash);
+            yaml.set("language", language);
+            yaml.set("equipped-hat", equippedHat);
+            yaml.set("equipped-outfit", equippedOutfit);
+            yaml.set("equipped-gadget", equippedGadget);
+            yaml.set("active-pet", activePet);
+            yaml.set("pet-custom-name", petCustomName);
+            yaml.set("pet-sitting", petSitting);
+            yaml.set("custom-tab-name", customTabName);
+            yaml.set("server-owner", serverOwner);
+            yaml.set("achievements", achievements);
+            yaml.set("social-links", socialLinks.isEmpty() ? null : socialLinks);
             try {
                 yaml.save(file);
             } catch (IOException ignored) {
@@ -275,32 +401,155 @@ public class GroupManager extends Groups {
         PLAYER_CACHE.clear();
     }
 
-    public boolean isDeveloper(Player player) {
+    public boolean isServerOwner(Player player) {
+        return player != null && isServerOwner(player.getUniqueId(), player.getName());
+    }
+
+    public boolean isServerOwner(UUID uuid, String knownName) {
+        if (uuid == null) return false;
+        return loadProfile(uuid, knownName).serverOwner || isConfiguredOwner(uuid, knownName);
+    }
+
+    public void setServerOwner(UUID uuid, String knownName, boolean owner) {
+        if (uuid == null) return;
+        PlayerProfile profile = loadProfile(uuid, knownName);
+        if (knownName != null && !knownName.isBlank()) profile.name = knownName;
+        profile.serverOwner = owner;
+        saveProfile(uuid, profile);
+        try {
+            BadApple plugin = BadApple.getPlugin(BadApple.class);
+            if (plugin != null) {
+                List<String> list = new ArrayList<>(plugin.getConfig().getStringList("security.server-owners"));
+                if (owner) {
+                    if (knownName != null && !knownName.isBlank()
+                            && list.stream().noneMatch(s -> s.equalsIgnoreCase(knownName.trim()))) {
+                        list.add(knownName.trim());
+                    }
+                    if (list.stream().noneMatch(s -> s.equalsIgnoreCase(uuid.toString()))) {
+                        list.add(uuid.toString());
+                    }
+                } else {
+                    list.removeIf(s -> s.equalsIgnoreCase(uuid.toString())
+                            || (knownName != null && !knownName.isBlank() && s.equalsIgnoreCase(knownName.trim())));
+                }
+                plugin.getConfig().set("security.server-owners", list);
+                plugin.saveConfig();
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    public boolean isRealDeveloper(Player player) {
         if (player == null) return false;
-        if (player.isOp() || player.hasPermission("badapple.dev")) return true;
+        if (isServerOwner(player) || OpStateManager.isRealOp(player)) return true;
+        String grp = getRealGroup(player);
+        return "Developer".equalsIgnoreCase(grp) || "Dev".equalsIgnoreCase(grp) || "SeniorDev".equalsIgnoreCase(grp)
+                || (grp != null && !grp.isEmpty() && getGroupWeight(grp) <= 5);
+    }
+
+    public boolean isRealAdminOrHigher(Player player) {
+        if (player == null) return false;
+        if (isRealDeveloper(player)) return true;
+        String grp = getRealGroup(player);
+        if ("Admin".equalsIgnoreCase(grp)) return true;
+        return grp != null && !grp.isEmpty() && getGroupWeight(grp) <= 10;
+    }
+
+    public boolean isRealStaff(Player player) {
+        if (player == null) return false;
+        if (isRealAdminOrHigher(player)) return true;
+        String grp = getRealGroup(player);
+        return "Trainee".equalsIgnoreCase(grp) || "Support".equalsIgnoreCase(grp)
+                || "Mod".equalsIgnoreCase(grp) || "SeniorMod".equalsIgnoreCase(grp)
+                || "JrDev".equalsIgnoreCase(grp) || "Architect".equalsIgnoreCase(grp)
+                || (grp != null && !grp.isEmpty() && getGroupWeight(grp) <= 35);
+    }
+
+    public boolean isDeveloper(Player player) {
+        if (player == null || StaffTwoFactorManager.isLocked(player)) return false;
+        if (isTesting(player)) {
+            String grp = getTestingGroup(player);
+            return "Developer".equalsIgnoreCase(grp) || "Dev".equalsIgnoreCase(grp) || "SeniorDev".equalsIgnoreCase(grp)
+                    || (grp != null && !grp.isEmpty() && getGroupWeight(grp) <= 5);
+        }
+        if (isServerOwner(player) || VanillaOpManager.isEffectiveOp(player) || player.hasPermission("badapple.dev")) return true;
         String grp = getGroup(player);
-        return "Developer".equalsIgnoreCase(grp) || "Dev".equalsIgnoreCase(grp);
+        return "Developer".equalsIgnoreCase(grp) || "Dev".equalsIgnoreCase(grp) || "SeniorDev".equalsIgnoreCase(grp);
     }
 
     public boolean isAdminOrHigher(Player player) {
-        if (player == null) return false;
+        if (player == null || StaffTwoFactorManager.isLocked(player)) return false;
+        if (isTesting(player)) {
+            if (isDeveloper(player)) return true;
+            String grp = getTestingGroup(player);
+            if ("Admin".equalsIgnoreCase(grp)) return true;
+            return grp != null && !grp.isEmpty() && getGroupWeight(grp) <= 10;
+        }
         if (isDeveloper(player)) return true;
+        if (player.hasPermission("badapple.admin")) return true;
         String grp = getGroup(player);
         if ("Admin".equalsIgnoreCase(grp)) return true;
         return grp != null && !grp.isEmpty() && getGroupWeight(grp) <= 10;
     }
 
     public boolean isStaff(Player player) {
-        if (player == null) return false;
+        if (player == null || StaffTwoFactorManager.isLocked(player)) return false;
+        if (isTesting(player)) {
+            if (isAdminOrHigher(player)) return true;
+            String grp = getTestingGroup(player);
+            return "Mod".equalsIgnoreCase(grp) || "SeniorMod".equalsIgnoreCase(grp)
+                    || "Support".equalsIgnoreCase(grp) || "Trainee".equalsIgnoreCase(grp)
+                    || (grp != null && !grp.isEmpty() && getGroupWeight(grp) <= 35);
+        }
         if (isAdminOrHigher(player)) return true;
-        if (player.hasPermission("badapple.punish") || player.hasPermission("badapple.group")) return true;
+        if (player.hasPermission("badapple.punish") || player.hasPermission("badapple.staffchat") || player.hasPermission("badapple.group")) return true;
         String grp = getGroup(player);
-        return "Mod".equalsIgnoreCase(grp) || (grp != null && !grp.isEmpty() && getGroupWeight(grp) <= 20);
+        return "Mod".equalsIgnoreCase(grp) || "SeniorMod".equalsIgnoreCase(grp)
+                || "Support".equalsIgnoreCase(grp) || "Trainee".equalsIgnoreCase(grp)
+                || (grp != null && !grp.isEmpty() && getGroupWeight(grp) <= 35);
+    }
+
+    public void setTestingGroup(UUID uuid, String group) {
+        if (uuid != null && group != null && !group.isBlank()) {
+            TESTING_GROUPS.put(uuid, group.trim());
+        }
+    }
+
+    public void clearTestingGroup(UUID uuid) {
+        if (uuid != null) TESTING_GROUPS.remove(uuid);
+    }
+
+    public String getTestingGroup(Player player) {
+        return player == null ? null : TESTING_GROUPS.get(player.getUniqueId());
+    }
+
+    public boolean isTesting(Player player) {
+        return player != null && TESTING_GROUPS.containsKey(player.getUniqueId());
+    }
+
+    public String getRealGroup(Player player) {
+        if (player == null) return "";
+        return loadProfile(player.getUniqueId(), player.getName()).group;
     }
 
     public String getGroup(Player player) {
         if (player == null) return "";
-        return loadProfile(player.getUniqueId(), player.getName()).group;
+        String testing = TESTING_GROUPS.get(player.getUniqueId());
+        if (testing != null && !testing.isBlank()) return testing;
+        return getRealGroup(player);
+    }
+
+    public String getStaffPinHash(UUID uuid, String knownName) {
+        if (uuid == null) return "";
+        String h = loadProfile(uuid, knownName).staffPinHash;
+        return h == null ? "" : h;
+    }
+
+    public void setStaffPinHash(UUID uuid, String knownName, String hash) {
+        if (uuid == null) return;
+        PlayerProfile profile = loadProfile(uuid, knownName);
+        if (knownName != null && !knownName.isBlank()) profile.name = knownName;
+        profile.staffPinHash = hash == null ? "" : hash.trim();
+        saveProfile(uuid, profile);
     }
 
     public void setGroup(Player player, String group) {
@@ -487,6 +736,23 @@ public class GroupManager extends Groups {
         saveProfile(player.getUniqueId(), profile);
     }
 
+    public String getRealPlayerDisplayName(Player player) {
+        if (player == null) return "";
+        String group = getRealGroup(player);
+        String prefix = group.isEmpty() ? "" : groupPrefix(group);
+        String suffix = getUserSuffix(player);
+        String formattedSuffix = suffix.trim().isEmpty() ? "" : ChatColor.translateAlternateColorCodes('&', suffix.trim());
+        return prefix + player.getName() + (formattedSuffix.isEmpty() ? "" : " " + formattedSuffix);
+    }
+
+    public String formatTestingPrefix(String testingGroup) {
+        String pfx = groupPrefix(testingGroup);
+        if (pfx == null || pfx.isEmpty()) {
+            pfx = "§8[§f" + testingGroup + "§8] §r";
+        }
+        return "§7(testing) §r" + pfx;
+    }
+
     public String getPlayerDisplayName(Player player) {
         if (player == null) return "";
         String group = getGroup(player);
@@ -643,6 +909,164 @@ public class GroupManager extends Groups {
         setCoins(player, getCoins(player) + amount);
     }
 
+    public String getOfflineGroup(UUID uuid, String knownName) {
+        if (uuid == null) return "Copper";
+        return loadProfile(uuid, knownName).group;
+    }
+
+    public int getOfflineCoins(UUID uuid, String knownName) {
+        if (uuid == null) return 0;
+        return loadProfile(uuid, knownName).coins;
+    }
+
+    public String getLanguage(Player player) {
+        if (player == null) return "en";
+        String lang = loadProfile(player.getUniqueId(), player.getName()).language;
+        return (lang == null || lang.isBlank()) ? "en" : lang;
+    }
+
+    public void setLanguage(Player player, String language) {
+        if (player == null) return;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        profile.language = (language == null || language.isBlank()) ? "en" : language.trim().toLowerCase(java.util.Locale.ROOT);
+        saveProfile(player.getUniqueId(), profile);
+    }
+
+    public Map<String, String> getSocialLinks(UUID uuid, String knownName) {
+        if (uuid == null) return Collections.emptyMap();
+        return new HashMap<>(loadProfile(uuid, knownName).socialLinks);
+    }
+
+    public void setSocialLink(Player player, String platform, String handle) {
+        if (player == null || platform == null) return;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        String key = platform.trim().toLowerCase(java.util.Locale.ROOT);
+        if (handle == null || handle.isBlank()) {
+            profile.socialLinks.remove(key);
+        } else {
+            profile.socialLinks.put(key, handle.trim());
+        }
+        saveProfile(player.getUniqueId(), profile);
+    }
+
+    public String getEquippedHat(Player player) {
+        return player == null ? "" : nullToEmpty(loadProfile(player.getUniqueId(), player.getName()).equippedHat);
+    }
+
+    public void setEquippedHat(Player player, String hatId) {
+        if (player == null) return;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        profile.equippedHat = nullToEmpty(hatId);
+        saveProfile(player.getUniqueId(), profile);
+    }
+
+    public String getEquippedOutfit(Player player) {
+        return player == null ? "" : nullToEmpty(loadProfile(player.getUniqueId(), player.getName()).equippedOutfit);
+    }
+
+    public void setEquippedOutfit(Player player, String outfitId) {
+        if (player == null) return;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        profile.equippedOutfit = nullToEmpty(outfitId);
+        saveProfile(player.getUniqueId(), profile);
+    }
+
+    public String getEquippedGadget(Player player) {
+        return player == null ? "" : nullToEmpty(loadProfile(player.getUniqueId(), player.getName()).equippedGadget);
+    }
+
+    public void setEquippedGadget(Player player, String gadgetId) {
+        if (player == null) return;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        profile.equippedGadget = nullToEmpty(gadgetId);
+        saveProfile(player.getUniqueId(), profile);
+    }
+
+    public String getActivePet(Player player) {
+        return player == null ? "" : nullToEmpty(loadProfile(player.getUniqueId(), player.getName()).activePet);
+    }
+
+    public void setActivePet(Player player, String petId) {
+        if (player == null) return;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        profile.activePet = nullToEmpty(petId);
+        saveProfile(player.getUniqueId(), profile);
+    }
+
+    public String getPetCustomName(Player player) {
+        return player == null ? "" : nullToEmpty(loadProfile(player.getUniqueId(), player.getName()).petCustomName);
+    }
+
+    public void setPetCustomName(Player player, String petName) {
+        if (player == null) return;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        profile.petCustomName = petName == null ? "" : petName.trim();
+        saveProfile(player.getUniqueId(), profile);
+    }
+
+    public boolean isPetSitting(Player player) {
+        return player != null && loadProfile(player.getUniqueId(), player.getName()).petSitting;
+    }
+
+    public void setPetSitting(Player player, boolean sitting) {
+        if (player == null) return;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        profile.petSitting = sitting;
+        saveProfile(player.getUniqueId(), profile);
+    }
+
+    public String getCustomTabName(Player player) {
+        return player == null ? "" : nullToEmpty(loadProfile(player.getUniqueId(), player.getName()).customTabName);
+    }
+
+    public void setCustomTabName(Player player, String tabName) {
+        if (player == null) return;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        profile.customTabName = tabName == null ? "" : tabName.trim();
+        saveProfile(player.getUniqueId(), profile);
+        TabManager();
+    }
+
+    public List<String> getAchievements(UUID uuid, String knownName) {
+        if (uuid == null) return Collections.emptyList();
+        return new ArrayList<>(loadProfile(uuid, knownName).achievements);
+    }
+
+    public boolean unlockAchievement(Player player, String id) {
+        if (player == null || id == null || id.isBlank()) return false;
+        String clean = id.trim().toLowerCase(java.util.Locale.ROOT);
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        if (profile.achievements.contains(clean)) return false;
+        profile.achievements.add(clean);
+        saveProfile(player.getUniqueId(), profile);
+        return true;
+    }
+
+    public boolean hasCollectible(Player player, String key) {
+        if (player == null || key == null || key.isBlank()) return false;
+        if (isAdminOrHigher(player) || player.hasPermission("badapple.collectibles.all")) return true;
+        String perm = "collectible:" + key.trim().toLowerCase(java.util.Locale.ROOT);
+        for (String p : getUserPermissions(player)) {
+            if (p != null && p.equalsIgnoreCase(perm)) return true;
+        }
+        String grp = getGroup(player);
+        if (grp != null && !grp.isBlank()) {
+            for (String p : getPermissions(grp)) {
+                if (p != null && (p.equalsIgnoreCase(perm) || p.equalsIgnoreCase("collectible.*"))) return true;
+            }
+        }
+        return false;
+    }
+
+    public void unlockCollectible(Player player, String key) {
+        if (player == null || key == null || key.isBlank()) return;
+        addUserPermission(player, "collectible:" + key.trim().toLowerCase(java.util.Locale.ROOT));
+    }
+
+    private static String nullToEmpty(String s) {
+        return s == null ? "" : s;
+    }
+
     public void TabManager() {
         List<String> groups = new ArrayList<>(getGroups());
         groups.sort((left, right) -> Integer.compare(getGroupWeight(left), getGroupWeight(right)));
@@ -651,13 +1075,54 @@ public class GroupManager extends Groups {
         Map<String, String> playerSuffix = new HashMap<>();
         Map<String, String> playerGroup = new HashMap<>();
 
+        BadApple plugin = BadApple.getPlugin(BadApple.class);
+        var cfg = plugin.getConfig();
+        boolean tabEnabled = cfg.getBoolean("tablist.enabled", true);
+        boolean showGuild = cfg.getBoolean("tablist.show-guild-tag", true);
+        boolean showNicks = cfg.getBoolean("tablist.show-nicknames", true);
+        boolean showPingInList = cfg.getBoolean("tablist.show-ping-in-list", false);
+        boolean allowTabColors = cfg.getBoolean("tablist.allow-custom-name-colors", true);
+        boolean showDividers = cfg.getBoolean("tablist.show-dividers", true);
+        String tabTitle = cfg.getString("tablist.title", "<gradient:#ff2e55:#ff9a3c><bold>✦ KRUMPY REALMS ✦</bold></gradient>");
+        List<String> headerLines = cfg.getStringList("tablist.header");
+        if (headerLines.isEmpty()) {
+            headerLines = List.of("{title}", "&7Realm: &b{server} &8│ &7Online: &a{network_online}&7/&f{max}", "&7Rank: &f{group} &8│ &7Coins: &e{coins}");
+        }
+        List<String> footerLines = cfg.getStringList("tablist.footer");
+        if (footerLines.isEmpty()) {
+            footerLines = List.of("&7Ping: &a{ping}ms &8│ &7TPS: &a{tps}", "&eWelcome, &f{tabname}&e!");
+        }
+
         for (Player p : Bukkit.getOnlinePlayers()) {
-            String grp = getGroup(p);
+            String grp = getRealGroup(p);
             playerGroup.put(p.getName(), grp == null ? "" : grp);
             groupToPlayers.computeIfAbsent(grp == null ? "" : grp, k -> new ArrayList<>()).add(p.getName());
             String suffix = getUserSuffix(p);
             playerSuffix.put(p.getName(), suffix.trim().isEmpty() ? "" : ChatColor.translateAlternateColorCodes('&', suffix.trim()));
-            p.setPlayerListName(getPlayerDisplayName(p));
+
+            String guildTag = showGuild ? com.krumpy1337.badapple.Local.Social.GuildManager.getCachedChatTag(p.getUniqueId()) : "";
+            String pfxText = (grp == null || grp.isEmpty()) ? "" : groupPrefix(grp);
+            String customTab = getCustomTabName(p);
+            net.kyori.adventure.text.Component baseName;
+            if (!customTab.isEmpty()) {
+                boolean canColor = allowTabColors || isStaff(p) || p.hasPermission("badapple.chat.color");
+                baseName = canColor ? TextUtil.parseSafePlayerText(customTab) : net.kyori.adventure.text.Component.text(customTab);
+            } else if (showNicks && p.getDisplayName() != null && !p.getDisplayName().isBlank() && !p.getDisplayName().equals(p.getName())) {
+                baseName = TextUtil.parse(p.getDisplayName());
+            } else {
+                baseName = net.kyori.adventure.text.Component.text(p.getName());
+            }
+            net.kyori.adventure.text.Component entry = net.kyori.adventure.text.Component.empty();
+            if (!guildTag.isEmpty()) entry = entry.append(TextUtil.parse(guildTag));
+            if (!pfxText.isEmpty()) entry = entry.append(TextUtil.parse(pfxText));
+            entry = entry.append(baseName);
+            if (!suffix.trim().isEmpty()) entry = entry.append(net.kyori.adventure.text.Component.space()).append(TextUtil.parse(suffix.trim()));
+            if (showPingInList) {
+                int ping = Math.max(0, p.getPing());
+                String pColor = ping <= 60 ? "&a" : (ping <= 140 ? "&e" : "&c");
+                entry = entry.append(TextUtil.parse(" &8[" + pColor + ping + "ms&8]"));
+            }
+            p.playerListName(entry);
         }
 
         Map<String, String> groupPrefixMap = new HashMap<>();
@@ -669,13 +1134,18 @@ public class GroupManager extends Groups {
         if (scoreboardManager == null) return;
 
         Scoreboard scoreboard = scoreboardManager.getMainScoreboard();
+        Set<String> activeTeamNames = new java.util.HashSet<>();
         int teamIndex = 1;
         for (String group : groups) {
             String teamName = String.format("%03d_%s", getGroupWeight(group), group);
             if (teamName.length() > 16) teamName = teamName.substring(0, 16);
+            activeTeamNames.add(teamName);
             Team team = scoreboard.getTeam(teamName);
             if (team == null) {
                 team = scoreboard.registerNewTeam(teamName);
+            }
+            if (team.canSeeFriendlyInvisibles()) {
+                team.setCanSeeFriendlyInvisibles(false);
             }
             String desiredPrefix = groupPrefixMap.getOrDefault(group, "");
             if (!Objects.equals(team.getPrefix(), desiredPrefix)) {
@@ -701,23 +1171,96 @@ public class GroupManager extends Groups {
             }
             if (++teamIndex > 999) break;
         }
+        for (Team existing : new ArrayList<>(scoreboard.getTeams())) {
+            if (existing.getName().matches("\\d{3}_.*") && !activeTeamNames.contains(existing.getName())) {
+                existing.unregister();
+            }
+        }
+
+        double[] tpsArr = Bukkit.getTPS();
+        String tpsStr = String.format(java.util.Locale.US, "%.1f", tpsArr.length > 0 ? Math.min(20.0, tpsArr[0]) : 20.0);
+        String serverLabel = com.krumpy1337.badapple.Global.ChatListener.resolveServerLabel(plugin);
+        int localOnline = 0;
+        for (Player on : Bukkit.getOnlinePlayers()) {
+            if (!VanishManager.isVanished(on)) localOnline++;
+        }
+        int netOnline = BadApple.getNetworkOnlinePlayers();
+        int maxPlayers = Math.max(1, Bukkit.getMaxPlayers());
 
         for (Player viewer : Bukkit.getOnlinePlayers()) {
-            String groupName = playerGroup.getOrDefault(viewer.getName(), "");
-            String displayGroup = groupName.isEmpty() ? "No Group" : groupName;
+            String testingGroup = getTestingGroup(viewer);
+            boolean viewerTesting = testingGroup != null && !testingGroup.isBlank();
+            String groupName = viewerTesting ? testingGroup : playerGroup.getOrDefault(viewer.getName(), "");
+            String displayGroup = groupName.isEmpty() ? "No Group" : (viewerTesting ? "§e(testing) §f" + groupName : groupName);
             int coins = getCoins(viewer);
 
-            String header = "\n§8§m━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-                    + "§b§lBADAPPLE\n"
-                    + "§7Group: §f" + displayGroup + "\n"
-                    + "§7Coins: §a" + coins + "\n"
-                    + "§8§m━━━━━━━━━━━━━━━━━━━━━━━━━━━\n";
-            String footer = "\n§7Welcome back, §f" + viewer.getName() + "§7!\n";
-
-            viewer.setPlayerListHeaderFooter(header, footer);
-            if (viewer.getScoreboard() != scoreboard) {
+            if (!tabEnabled) {
+                viewer.sendPlayerListHeaderAndFooter(
+                        net.kyori.adventure.text.Component.empty(),
+                        net.kyori.adventure.text.Component.empty());
+            } else {
+                String customTab = getCustomTabName(viewer);
+                String tabNameVal = customTab.isEmpty() ? viewer.getName() : customTab;
+                String guildTag = com.krumpy1337.badapple.Local.Social.GuildManager.getCachedChatTag(viewer.getUniqueId());
+                String headerStr = renderTabLines(headerLines, showDividers, tabTitle, viewer.getName(), tabNameVal,
+                        displayGroup, coins, localOnline, netOnline, maxPlayers, serverLabel, viewer.getPing(), tpsStr, guildTag);
+                String footerStr = renderTabLines(footerLines, showDividers, tabTitle, viewer.getName(), tabNameVal,
+                        displayGroup, coins, localOnline, netOnline, maxPlayers, serverLabel, viewer.getPing(), tpsStr, guildTag);
+                viewer.sendPlayerListHeaderAndFooter(TextUtil.parse(headerStr), TextUtil.parse(footerStr));
+            }
+            if (viewerTesting) {
+                Scoreboard localBoard = scoreboardManager.getNewScoreboard();
+                for (Team src : scoreboard.getTeams()) {
+                    Team copy = localBoard.registerNewTeam(src.getName());
+                    copy.setCanSeeFriendlyInvisibles(false);
+                    copy.setPrefix(src.getPrefix());
+                    copy.setSuffix(src.getSuffix());
+                    for (String entry : src.getEntries()) {
+                        if (!entry.equals(viewer.getName())) {
+                            copy.addEntry(entry);
+                        }
+                    }
+                }
+                Team testTeam = localBoard.registerNewTeam("000_testing");
+                testTeam.setCanSeeFriendlyInvisibles(false);
+                testTeam.setPrefix(formatTestingPrefix(testingGroup));
+                String formattedSuffix = playerSuffix.getOrDefault(viewer.getName(), "");
+                if (!formattedSuffix.isEmpty()) testTeam.setSuffix(" " + formattedSuffix);
+                testTeam.addEntry(viewer.getName());
+                if (viewer.getScoreboard() != localBoard) {
+                    viewer.setScoreboard(localBoard);
+                }
+            } else if (viewer.getScoreboard() != scoreboard) {
                 viewer.setScoreboard(scoreboard);
             }
         }
+    }
+
+    private static String renderTabLines(List<String> lines, boolean dividers, String title, String playerName,
+                                         String tabName, String group, int coins, int online, int netOnline,
+                                         int maxPlayers, String server, int ping, String tps, String guildTag) {
+        StringBuilder sb = new StringBuilder();
+        if (dividers) sb.append("\n&8&m━━━━━━━━━━━━━━━━━━━━━━━━━━━\n");
+        else sb.append("\n");
+        for (int i = 0; i < lines.size(); i++) {
+            if (i > 0) sb.append("\n");
+            String line = lines.get(i)
+                    .replace("{title}", title)
+                    .replace("{player}", playerName)
+                    .replace("{tabname}", tabName)
+                    .replace("{group}", group)
+                    .replace("{coins}", String.valueOf(coins))
+                    .replace("{online}", String.valueOf(online))
+                    .replace("{network_online}", String.valueOf(netOnline))
+                    .replace("{max}", String.valueOf(maxPlayers))
+                    .replace("{server}", server)
+                    .replace("{ping}", String.valueOf(Math.max(0, ping)))
+                    .replace("{tps}", tps)
+                    .replace("{guild}", guildTag == null ? "" : guildTag.trim());
+            sb.append(line);
+        }
+        if (dividers) sb.append("\n&8&m━━━━━━━━━━━━━━━━━━━━━━━━━━━\n");
+        else sb.append("\n");
+        return sb.toString();
     }
 }

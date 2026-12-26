@@ -1,6 +1,7 @@
 package com.krumpy1337.badapple.Local.Commands;
 
 import com.krumpy1337.badapple.BadApple;
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.event.ClickEvent;
@@ -42,8 +43,16 @@ public final class HelpCommand implements CommandExecutor, TabCompleter, Listene
             new HelpEntry("/msg", "/msg <player> <message>", "Send a private message (cross-server)", "", "general", false),
             new HelpEntry("/r", "/r <message>", "Reply to your last private message", "", "general", false),
             new HelpEntry("/tpa", "/tpa <player>", "Request to teleport to a staff member", "", "general", false),
+            new HelpEntry("/quests", "/quests", "View active & available stories and quests", "", "general", false),
+            new HelpEntry("/myprofile", "/myprofile [player]", "Open your Profile Hub (language, standing, socials, quests)", "", "general", false),
+            new HelpEntry("/collectibles", "/collectibles [pets|hats|outfits|gadgets]", "Open Collectibles, Lobby Appearance & Custom Pets", "", "general", false),
+            new HelpEntry("/friend", "/friend [add|accept|remove|list|jump]", "Manage cross-server friends & server jumps", "", "general", false),
+            new HelpEntry("/party", "/party [create|invite|accept|warp|leave]", "Manage your cross-server party & leader warps", "", "general", false),
+            new HelpEntry("/guild", "/guild [create|invite|join|motd|deposit]", "Manage your Guild / Clan, bank & chat tag", "", "general", false),
+            new HelpEntry("/store", "/store", "View Rank Store, perks & Coin upgrades", "", "general", false),
+            new HelpEntry("/tabname", "/tabname [name|clear]", "Set or clear your custom tablist name", "", "general", false),
             new HelpEntry("/cosmetics", "/cosmetics", "Open the cosmetics menu & coin shop", "badapple.cosmetics", "general", false),
-            new HelpEntry("/compass", "/compass", "Open the Velocity server selector GUI", "badapple.tp", "general", true),
+            new HelpEntry("/compass", "/compass", "Open the Velocity server selector GUI", "", "general", true),
 
             // Staff
             new HelpEntry("/sc", "/sc [message]", "Toggle or send cross-server staff chat", "badapple.punish", "staff", false),
@@ -58,10 +67,17 @@ public final class HelpCommand implements CommandExecutor, TabCompleter, Listene
             new HelpEntry("/gamemode", "/gamemode <mode> [player]", "Switch gamemode (survival/creative/adventure/spectator)", "badapple.gamemode", "staff", false),
             new HelpEntry("/nickname", "/nickname <nick|clear> [player]", "Set or clear a display nickname", "badapple.nickname", "staff", false),
             new HelpEntry("/broadcast", "/broadcast <message>", "Send a server-wide announcement", "badapple.broadcast", "staff", false),
+            new HelpEntry("/2fa", "/2fa <status|set <pin>|change|toggle|reset>", "Manage staff 2FA PIN verification", "badapple.2fa", "staff", false),
 
             // Admin
             new HelpEntry("/admin", "/admin", "Open the server Admin Portal (mode, toggles, bridges)", "badapple.admin", "admin", false),
+            new HelpEntry("/testing", "/testing <group|off>", "Simulate another group with a local-only (testing) prefix", "badapple.testing", "admin", false),
+            new HelpEntry("/worldsetup", "/worldsetup [on|off]", "Toggle World Builder mode & hotbar tools", "badapple.worldsetup", "admin", false),
+            new HelpEntry("/setup", "/setup [wizard|deploy|status|link|unlink]", "Server fleet manager, Nodeyard deploys & setup wizard", "badapple.setup", "admin", false),
+            new HelpEntry("/npc", "/npc [create|edit|list|shops|quests]", "Open the NPC, Shop & Quest Studio", "badapple.npc", "admin", false),
             new HelpEntry("/chatmenu", "/chatmenu [clear|mute|slow|preview]", "Open the Chat Management & Styling GUI", "badapple.chat", "admin", false),
+            new HelpEntry("/serverbio", "/serverbio [preview|maxplayers|line1|line2]", "Customize server list MOTD & max player slots", "badapple.admin", "admin", false),
+            new HelpEntry("/tablist", "/tablist [reload|title|setname]", "Open Tablist Manager GUI & custom player tab names", "badapple.tablist", "admin", false),
             new HelpEntry("/setspawn", "/setspawn", "Set the server/lobby spawn location", "badapple.admin", "admin", false),
             new HelpEntry("/group", "/group <subcommand>", "Manage groups, permissions, and player ranks", "badapple.group", "admin", false),
             new HelpEntry("/groupmenu", "/groupmenu", "Open the visual Group Manager GUI", "badapple.group", "admin", false),
@@ -235,7 +251,7 @@ public final class HelpCommand implements CommandExecutor, TabCompleter, Listene
 
     private List<HelpEntry> getAccessibleEntries(CommandSender sender, String category) {
         List<HelpEntry> result = new ArrayList<>();
-        boolean isOp = sender.isOp();
+        boolean isOp = VanillaOpManager.isEffectiveOp(sender);
         boolean hasVelocity = plugin != null && plugin.isVelocityProxy();
         for (HelpEntry entry : COMMANDS) {
             if (entry.requiresVelocity() && !hasVelocity) continue;

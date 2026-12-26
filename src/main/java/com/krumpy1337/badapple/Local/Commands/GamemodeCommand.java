@@ -1,5 +1,7 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.command.Command;
@@ -18,7 +20,7 @@ import java.util.List;
 public class GamemodeCommand implements CommandExecutor, TabCompleter {
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!sender.isOp() && !sender.hasPermission("badapple.gamemode")) {
+        if (!VanillaOpManager.isEffectiveOp(sender) && !sender.hasPermission("badapple.gamemode")) {
             sender.sendMessage("§cYou do not have permission to change gamemodes.");
             return true;
         }
@@ -36,7 +38,7 @@ public class GamemodeCommand implements CommandExecutor, TabCompleter {
 
         Player target = null;
         if (args.length >= 2) {
-            if (!sender.isOp() && !sender.hasPermission("badapple.gamemode.other")) {
+            if (!VanillaOpManager.isEffectiveOp(sender) && !sender.hasPermission("badapple.gamemode.other")) {
                 sender.sendMessage("§cYou do not have permission to change another player's gamemode.");
                 return true;
             }

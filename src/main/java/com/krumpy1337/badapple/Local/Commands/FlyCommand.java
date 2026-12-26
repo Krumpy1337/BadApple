@@ -1,5 +1,7 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
@@ -27,7 +29,7 @@ public class FlyCommand implements CommandExecutor, TabCompleter {
     }
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!sender.isOp() && !sender.hasPermission("badapple.fly")) {
+        if (!VanillaOpManager.isEffectiveOp(sender) && !sender.hasPermission("badapple.fly")) {
             sender.sendMessage("§cYou do not have permission to toggle fly.");
             return true;
         }
@@ -45,7 +47,7 @@ public class FlyCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        boolean canManageOthers = sender.isOp() || sender.hasPermission("badapple.fly.other");
+        boolean canManageOthers = VanillaOpManager.isEffectiveOp(sender) || sender.hasPermission("badapple.fly.other");
         if (args.length >= 2 && canManageOthers) {
             Player target = Bukkit.getPlayerExact(args[0]);
             if (target == null) {

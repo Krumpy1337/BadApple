@@ -1,5 +1,6 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
 import com.krumpy1337.badapple.Local.GUI.ServerSelector;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -17,6 +18,7 @@ public class CompassCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         Player player = (Player) sender;
+        MenuNavigation.reset(player);
         ServerSelector.openSelector(player);
         return true;
     }

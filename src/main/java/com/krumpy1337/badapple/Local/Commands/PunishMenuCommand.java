@@ -1,6 +1,9 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
+import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import com.krumpy1337.badapple.Local.Storage.SqlStorage;
 import org.bukkit.BanList;
@@ -44,7 +47,7 @@ public class PunishMenuCommand implements CommandExecutor, Listener, TabComplete
             sender.sendMessage("§cOnly players can use this command.");
             return true;
         }
-        if (!player.isOp() && !player.hasPermission("badapple.punish")) {
+        if (!VanillaOpManager.isEffectiveOp(player) && !player.hasPermission("badapple.punish")) {
             player.sendMessage("§cYou do not have permission to punish players.");
             return true;
         }
@@ -54,9 +57,11 @@ public class PunishMenuCommand implements CommandExecutor, Listener, TabComplete
                 player.sendMessage("§cPlayer not found or not online.");
                 return true;
             }
+            MenuNavigation.reset(player);
             openActionMenu(player, target.getName());
             return true;
         }
+        MenuNavigation.reset(player);
         openPlayerMenu(player, 0);
         return true;
     }
@@ -95,6 +100,7 @@ public class PunishMenuCommand implements CommandExecutor, Listener, TabComplete
         }
 
         if (currentPage > 0) inventory.setItem(45, GuiItemFactory.createItem(Material.ARROW, "§ePrevious Page", Collections.emptyList()));
+        MenuNavigation.placeBackButton(inventory, 48, player);
         inventory.setItem(49, GuiItemFactory.createCloseButton());
         if (currentPage + 1 < totalPages) inventory.setItem(53, GuiItemFactory.createItem(Material.ARROW, "§eNext Page", Collections.emptyList()));
         GuiItemFactory.fillWithGlass(inventory, Material.BLACK_STAINED_GLASS_PANE);
@@ -102,10 +108,18 @@ public class PunishMenuCommand implements CommandExecutor, Listener, TabComplete
     }
 
     public void openActionMenu(Player player, String targetName) {
+        openActionMenu(player, targetName, false);
+    }
+
+    public void openActionMenuExternal(Player player, String targetName) {
+        openActionMenu(player, targetName, true);
+    }
+
+    private void openActionMenu(Player player, String targetName, boolean external) {
         Player target = Bukkit.getPlayerExact(targetName);
         boolean muted = target != null && groupManager.isMuted(target);
 
-        Inventory inventory = Bukkit.createInventory(new PunishMenuHolder("ACTION", targetName, null, 0L, 0), 27, "§8Punish: " + targetName);
+        Inventory inventory = Bukkit.createInventory(new PunishMenuHolder("ACTION", targetName, null, 0L, external ? -1 : 0), 27, "§8Punish: " + targetName);
         GuiItemFactory.fillBorder(inventory, Material.GRAY_STAINED_GLASS_PANE);
 
         inventory.setItem(4, GuiItemFactory.createPlayerHead(targetName, "§b" + targetName,
@@ -124,7 +138,10 @@ public class PunishMenuCommand implements CommandExecutor, Listener, TabComplete
         inventory.setItem(16, GuiItemFactory.createItem(Material.NAME_TAG, "§bGroup Settings",
                 Collections.singletonList("§7Open this player's group & rank tools.")));
 
-        inventory.setItem(22, GuiItemFactory.createBackButton("§7Return to player list."));
+        inventory.setItem(22, GuiItemFactory.createBackButton(
+                external && MenuNavigation.hasBack(player)
+                        ? "§7Return to §f" + MenuNavigation.peekLabel(player)
+                        : "§7Return to player list."));
         GuiItemFactory.fillWithGlass(inventory, Material.BLACK_STAINED_GLASS_PANE);
         player.openInventory(inventory);
     }
@@ -206,6 +223,7 @@ public class PunishMenuCommand implements CommandExecutor, Listener, TabComplete
 
         ItemStack current = event.getCurrentItem();
         if (current == null || current.getType() == Material.AIR || !current.hasItemMeta()) return;
+        if (MenuNavigation.handleBackClick(player, current)) return;
 
         int slot = event.getSlot();
         switch (holder.mode) {
@@ -224,8 +242,20 @@ public class PunishMenuCommand implements CommandExecutor, Listener, TabComplete
             }
             case "ACTION" -> {
                 String targetName = holder.targetName;
-                if (slot == 22) { openPlayerMenu(player, 0); return; }
-                if (slot == 16) { groupMenuCommand.openPlayerActionMenu(player, targetName); return; }
+                if (slot == 22) {
+                    if (holder.page == -1 && MenuNavigation.popBack(player)) return;
+                    openPlayerMenu(player, 0);
+                    return;
+                }
+                if (slot == 16) {
+                    MenuNavigation.navigate(player, "Punish: " + targetName,
+                            () -> {
+                                if (holder.page == -1) openActionMenuExternal(player, targetName);
+                                else openActionMenu(player, targetName);
+                            },
+                            () -> groupMenuCommand.openPlayerActionMenuExternal(player, targetName));
+                    return;
+                }
                 if (slot == 15) { openHistoryMenu(player, targetName); return; }
                 if (targetName == null || targetName.isEmpty()) return;
 

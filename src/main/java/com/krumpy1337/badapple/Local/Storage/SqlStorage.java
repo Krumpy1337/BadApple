@@ -62,6 +62,29 @@ public final class SqlStorage {
     public record ServerStatusRecord(String serverName, String serverMode, int onlinePlayers,
                                      int maxPlayers, double tps, long updatedAt) {}
 
+    public record QuestProgressRecord(String uuid, String questId, String status,
+                                      int progress, int completedCount, long completedAt, long updatedAt) {}
+
+    public record SharedTemplateRecord(String kind, String templateId, String payloadYaml, long updatedAt) {}
+
+    public record PresenceRecord(UUID uuid, String name, String serverName, boolean online, long updatedAt) {}
+
+    public record FriendRecord(UUID friendUuid, String friendName, String status, UUID requesterUuid, long createdAt) {}
+
+    public record GuildRecord(String id, String name, String tag, String leaderUuid, String motd,
+                              int coins, String tagColor, long createdAt) {}
+
+    public record GuildMemberRecord(UUID uuid, String playerName, String guildId, String role,
+                                    boolean showTag, long joinedAt) {}
+
+    public record GuildInviteRecord(UUID targetUuid, String guildId, String inviterName, long expiresAt) {}
+
+    public record PartyRecord(UUID leaderUuid, String leaderName, String serverName, long createdAt) {}
+
+    public record PartyMemberRecord(UUID memberUuid, String memberName, UUID leaderUuid, long joinedAt) {}
+
+    public record PartyInviteRecord(UUID targetUuid, UUID leaderUuid, String leaderName, long expiresAt) {}
+
     public record PoolStats(String type, int active, int idle, int total, int waiting) {}
 
     public SqlStorage(com.krumpy1337.badapple.BadApple plugin) {
@@ -241,6 +264,94 @@ public final class SqlStorage {
                         tps DOUBLE PRECISION NOT NULL DEFAULT 20.0,
                         updated_at BIGINT NOT NULL DEFAULT 0
                     )""");
+                st.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS badapple_quest_progress (
+                        uuid VARCHAR(36) NOT NULL,
+                        quest_id VARCHAR(64) NOT NULL,
+                        status VARCHAR(24) NOT NULL DEFAULT 'ACTIVE',
+                        progress INT NOT NULL DEFAULT 0,
+                        completed_count INT NOT NULL DEFAULT 0,
+                        completed_at BIGINT NOT NULL DEFAULT 0,
+                        updated_at BIGINT NOT NULL DEFAULT 0,
+                        PRIMARY KEY (uuid, quest_id)
+                    )""");
+                st.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS badapple_templates (
+                        kind VARCHAR(24) NOT NULL,
+                        template_id VARCHAR(64) NOT NULL,
+                        payload_yaml TEXT NOT NULL DEFAULT '',
+                        updated_at BIGINT NOT NULL DEFAULT 0,
+                        PRIMARY KEY (kind, template_id)
+                    )""");
+                st.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS badapple_presence (
+                        uuid VARCHAR(36) PRIMARY KEY,
+                        name VARCHAR(32) NOT NULL DEFAULT '',
+                        server_name VARCHAR(64) NOT NULL DEFAULT '',
+                        online INT NOT NULL DEFAULT 1,
+                        updated_at BIGINT NOT NULL DEFAULT 0
+                    )""");
+                st.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS badapple_friends (
+                        user_a VARCHAR(36) NOT NULL,
+                        user_b VARCHAR(36) NOT NULL,
+                        name_a VARCHAR(32) NOT NULL DEFAULT '',
+                        name_b VARCHAR(32) NOT NULL DEFAULT '',
+                        status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+                        requester_uuid VARCHAR(36) NOT NULL,
+                        created_at BIGINT NOT NULL DEFAULT 0,
+                        PRIMARY KEY (user_a, user_b)
+                    )""");
+                st.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS badapple_guilds (
+                        id VARCHAR(32) PRIMARY KEY,
+                        name VARCHAR(32) NOT NULL,
+                        tag VARCHAR(8) NOT NULL,
+                        leader_uuid VARCHAR(36) NOT NULL,
+                        motd VARCHAR(160) NOT NULL DEFAULT '',
+                        coins INT NOT NULL DEFAULT 0,
+                        tag_color VARCHAR(16) NOT NULL DEFAULT '&6',
+                        created_at BIGINT NOT NULL DEFAULT 0
+                    )""");
+                st.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS badapple_guild_members (
+                        uuid VARCHAR(36) PRIMARY KEY,
+                        player_name VARCHAR(32) NOT NULL,
+                        guild_id VARCHAR(32) NOT NULL,
+                        role VARCHAR(16) NOT NULL DEFAULT 'MEMBER',
+                        show_tag INT NOT NULL DEFAULT 1,
+                        joined_at BIGINT NOT NULL DEFAULT 0
+                    )""");
+                st.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS badapple_guild_invites (
+                        target_uuid VARCHAR(36) NOT NULL,
+                        guild_id VARCHAR(32) NOT NULL,
+                        inviter_name VARCHAR(32) NOT NULL DEFAULT '',
+                        expires_at BIGINT NOT NULL DEFAULT 0,
+                        PRIMARY KEY (target_uuid, guild_id)
+                    )""");
+                st.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS badapple_parties (
+                        leader_uuid VARCHAR(36) PRIMARY KEY,
+                        leader_name VARCHAR(32) NOT NULL,
+                        server_name VARCHAR(64) NOT NULL DEFAULT '',
+                        created_at BIGINT NOT NULL DEFAULT 0
+                    )""");
+                st.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS badapple_party_members (
+                        member_uuid VARCHAR(36) PRIMARY KEY,
+                        member_name VARCHAR(32) NOT NULL,
+                        leader_uuid VARCHAR(36) NOT NULL,
+                        joined_at BIGINT NOT NULL DEFAULT 0
+                    )""");
+                st.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS badapple_party_invites (
+                        target_uuid VARCHAR(36) NOT NULL,
+                        leader_uuid VARCHAR(36) NOT NULL,
+                        leader_name VARCHAR(32) NOT NULL DEFAULT '',
+                        expires_at BIGINT NOT NULL DEFAULT 0,
+                        PRIMARY KEY (target_uuid, leader_uuid)
+                    )""");
             }
 
             writeExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -378,6 +489,19 @@ public final class SqlStorage {
                 ps.executeUpdate();
             } catch (SQLException e) {
                 logger.log(Level.WARNING, "Failed to save track " + name + " to " + type, e);
+            }
+        });
+    }
+
+    public void deleteTrack(String name) {
+        if (!available || name == null || name.isBlank()) return;
+        writeAsync(() -> {
+            try (Connection conn = dataSource.getConnection();
+                 PreparedStatement ps = conn.prepareStatement("DELETE FROM badapple_tracks WHERE LOWER(name) = LOWER(?)")) {
+                ps.setString(1, name.trim());
+                ps.executeUpdate();
+            } catch (SQLException e) {
+                logger.log(Level.WARNING, "Failed to delete track " + name + " from " + type, e);
             }
         });
     }
@@ -820,6 +944,738 @@ public final class SqlStorage {
             logger.log(Level.WARNING, "Failed to search players", e);
         }
         return list;
+    }
+
+    public List<QuestProgressRecord> loadPlayerQuests(UUID uuid) {
+        List<QuestProgressRecord> list = new ArrayList<>();
+        if (!available || uuid == null) return list;
+        String sql = "SELECT uuid, quest_id, status, progress, completed_count, completed_at, updated_at FROM badapple_quest_progress WHERE uuid = ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, uuid.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(new QuestProgressRecord(
+                            rs.getString("uuid"), rs.getString("quest_id"), rs.getString("status"),
+                            rs.getInt("progress"), rs.getInt("completed_count"),
+                            rs.getLong("completed_at"), rs.getLong("updated_at")));
+                }
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to load player quests for " + uuid, e);
+        }
+        return list;
+    }
+
+    public void saveQuestProgress(QuestProgressRecord record) {
+        if (!available || record == null || writeExecutor == null) return;
+        writeExecutor.execute(() -> {
+            String sql = """
+                INSERT INTO badapple_quest_progress (uuid, quest_id, status, progress, completed_count, completed_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (uuid, quest_id) DO UPDATE SET
+                    status = EXCLUDED.status,
+                    progress = EXCLUDED.progress,
+                    completed_count = EXCLUDED.completed_count,
+                    completed_at = EXCLUDED.completed_at,
+                    updated_at = EXCLUDED.updated_at""";
+            try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, record.uuid());
+                ps.setString(2, record.questId());
+                ps.setString(3, record.status());
+                ps.setInt(4, Math.max(0, record.progress()));
+                ps.setInt(5, Math.max(0, record.completedCount()));
+                ps.setLong(6, record.completedAt());
+                ps.setLong(7, record.updatedAt() > 0 ? record.updatedAt() : System.currentTimeMillis());
+                ps.executeUpdate();
+            } catch (SQLException e) {
+                logger.log(Level.WARNING, "Failed to save quest progress", e);
+            }
+        });
+    }
+
+    public void saveSharedTemplate(String kind, String templateId, String payloadYaml) {
+        if (!available || kind == null || templateId == null || writeExecutor == null) return;
+        writeExecutor.execute(() -> {
+            String sql = """
+                INSERT INTO badapple_templates (kind, template_id, payload_yaml, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (kind, template_id) DO UPDATE SET
+                    payload_yaml = EXCLUDED.payload_yaml,
+                    updated_at = EXCLUDED.updated_at""";
+            try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, kind.trim().toLowerCase(Locale.ROOT));
+                ps.setString(2, templateId.trim().toLowerCase(Locale.ROOT));
+                ps.setString(3, payloadYaml == null ? "" : payloadYaml);
+                ps.setLong(4, System.currentTimeMillis());
+                ps.executeUpdate();
+            } catch (SQLException e) {
+                logger.log(Level.WARNING, "Failed to save shared template", e);
+            }
+        });
+    }
+
+    public Map<String, String> loadSharedTemplates(String kind) {
+        Map<String, String> map = new LinkedHashMap<>();
+        if (!available || kind == null) return map;
+        String sql = "SELECT template_id, payload_yaml FROM badapple_templates WHERE kind = ? ORDER BY template_id ASC";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, kind.trim().toLowerCase(Locale.ROOT));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    map.put(rs.getString("template_id"), rs.getString("payload_yaml"));
+                }
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to load shared templates for " + kind, e);
+        }
+        return map;
+    }
+
+    // --- Presence & Player Lookup ---
+
+    public void upsertPresence(UUID uuid, String name, String serverName, boolean online) {
+        if (!available || uuid == null || writeExecutor == null) return;
+        writeExecutor.execute(() -> {
+            String sql = """
+                INSERT INTO badapple_presence (uuid, name, server_name, online, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT (uuid) DO UPDATE SET
+                    name = EXCLUDED.name,
+                    server_name = EXCLUDED.server_name,
+                    online = EXCLUDED.online,
+                    updated_at = EXCLUDED.updated_at""";
+            try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, uuid.toString());
+                ps.setString(2, name == null ? "" : name);
+                ps.setString(3, serverName == null ? "" : serverName);
+                ps.setInt(4, online ? 1 : 0);
+                ps.setLong(5, System.currentTimeMillis());
+                ps.executeUpdate();
+            } catch (SQLException e) {
+                logger.log(Level.WARNING, "Failed to update presence", e);
+            }
+        });
+    }
+
+    public PresenceRecord getPresence(UUID uuid) {
+        if (!available || uuid == null) return null;
+        String sql = "SELECT uuid, name, server_name, online, updated_at FROM badapple_presence WHERE uuid = ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, uuid.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return new PresenceRecord(
+                            UUID.fromString(rs.getString("uuid")),
+                            rs.getString("name"),
+                            rs.getString("server_name"),
+                            rs.getInt("online") == 1,
+                            rs.getLong("updated_at"));
+                }
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to get presence", e);
+        }
+        return null;
+    }
+
+    public Map.Entry<UUID, String> findPlayerUuidByName(String name) {
+        if (!available || name == null || name.isBlank()) return null;
+        String trimmed = name.trim();
+        for (String table : List.of("badapple_presence", "badapple_players")) {
+            String sql = "SELECT uuid, name FROM " + table + " WHERE LOWER(name) = LOWER(?) LIMIT 1";
+            try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, trimmed);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        return Map.entry(UUID.fromString(rs.getString("uuid")), rs.getString("name"));
+                    }
+                }
+            } catch (SQLException ignored) { }
+        }
+        return null;
+    }
+
+    // --- Friends ---
+
+    private static String[] orderedPair(UUID u1, String n1, UUID u2, String n2) {
+        String s1 = u1.toString();
+        String s2 = u2.toString();
+        if (s1.compareTo(s2) <= 0) {
+            return new String[]{s1, s2, n1 == null ? "" : n1, n2 == null ? "" : n2};
+        }
+        return new String[]{s2, s1, n2 == null ? "" : n2, n1 == null ? "" : n1};
+    }
+
+    public boolean upsertFriendRequest(UUID from, String fromName, UUID to, String toName) {
+        if (!available || from == null || to == null || from.equals(to)) return false;
+        String[] pair = orderedPair(from, fromName, to, toName);
+        String sql = """
+            INSERT INTO badapple_friends (user_a, user_b, name_a, name_b, status, requester_uuid, created_at)
+            VALUES (?, ?, ?, ?, 'PENDING', ?, ?)
+            ON CONFLICT (user_a, user_b) DO UPDATE SET
+                name_a = EXCLUDED.name_a,
+                name_b = EXCLUDED.name_b""";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, pair[0]);
+            ps.setString(2, pair[1]);
+            ps.setString(3, pair[2]);
+            ps.setString(4, pair[3]);
+            ps.setString(5, from.toString());
+            ps.setLong(6, System.currentTimeMillis());
+            ps.executeUpdate();
+            return true;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to upsert friend request", e);
+            return false;
+        }
+    }
+
+    public boolean acceptFriendRequest(UUID actor, UUID other) {
+        if (!available || actor == null || other == null) return false;
+        String[] pair = orderedPair(actor, "", other, "");
+        String sql = "UPDATE badapple_friends SET status = 'ACCEPTED', created_at = ? WHERE user_a = ? AND user_b = ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, System.currentTimeMillis());
+            ps.setString(2, pair[0]);
+            ps.setString(3, pair[1]);
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to accept friend request", e);
+            return false;
+        }
+    }
+
+    public boolean removeFriend(UUID a, UUID b) {
+        if (!available || a == null || b == null) return false;
+        String[] pair = orderedPair(a, "", b, "");
+        String sql = "DELETE FROM badapple_friends WHERE user_a = ? AND user_b = ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, pair[0]);
+            ps.setString(2, pair[1]);
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to remove friend", e);
+            return false;
+        }
+    }
+
+    public List<FriendRecord> getFriendsFor(UUID player) {
+        List<FriendRecord> list = new ArrayList<>();
+        if (!available || player == null) return list;
+        String me = player.toString();
+        String sql = "SELECT user_a, user_b, name_a, name_b, status, requester_uuid, created_at FROM badapple_friends WHERE user_a = ? OR user_b = ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, me);
+            ps.setString(2, me);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String ua = rs.getString("user_a");
+                    String ub = rs.getString("user_b");
+                    boolean isA = me.equals(ua);
+                    UUID friendUuid = UUID.fromString(isA ? ub : ua);
+                    String friendName = isA ? rs.getString("name_b") : rs.getString("name_a");
+                    list.add(new FriendRecord(
+                            friendUuid,
+                            friendName,
+                            rs.getString("status"),
+                            UUID.fromString(rs.getString("requester_uuid")),
+                            rs.getLong("created_at")));
+                }
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to get friends", e);
+        }
+        return list;
+    }
+
+    // --- Guilds / Clans ---
+
+    public boolean createGuild(String id, String name, String tag, UUID leaderUuid, String leaderName) {
+        if (!available || id == null || name == null || tag == null || leaderUuid == null) return false;
+        long now = System.currentTimeMillis();
+        try (Connection conn = dataSource.getConnection()) {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "INSERT INTO badapple_guilds (id, name, tag, leader_uuid, motd, coins, tag_color, created_at) VALUES (?, ?, ?, ?, ?, 0, '&6', ?)")) {
+                ps.setString(1, id);
+                ps.setString(2, name);
+                ps.setString(3, tag);
+                ps.setString(4, leaderUuid.toString());
+                ps.setString(5, "Welcome to " + name + "!");
+                ps.setLong(6, now);
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "INSERT INTO badapple_guild_members (uuid, player_name, guild_id, role, show_tag, joined_at) VALUES (?, ?, ?, 'LEADER', 1, ?)")) {
+                ps.setString(1, leaderUuid.toString());
+                ps.setString(2, leaderName == null ? "" : leaderName);
+                ps.setString(3, id);
+                ps.setLong(4, now);
+                ps.executeUpdate();
+            }
+            return true;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to create guild", e);
+            return false;
+        }
+    }
+
+    public boolean deleteGuild(String guildId) {
+        if (!available || guildId == null) return false;
+        try (Connection conn = dataSource.getConnection()) {
+            try (PreparedStatement ps = conn.prepareStatement("DELETE FROM badapple_guild_invites WHERE guild_id = ?")) {
+                ps.setString(1, guildId);
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps = conn.prepareStatement("DELETE FROM badapple_guild_members WHERE guild_id = ?")) {
+                ps.setString(1, guildId);
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps = conn.prepareStatement("DELETE FROM badapple_guilds WHERE id = ?")) {
+                ps.setString(1, guildId);
+                return ps.executeUpdate() > 0;
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to delete guild", e);
+            return false;
+        }
+    }
+
+    public GuildRecord getGuildById(String id) {
+        if (!available || id == null || id.isBlank()) return null;
+        String sql = "SELECT id, name, tag, leader_uuid, motd, coins, tag_color, created_at FROM badapple_guilds WHERE id = ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return readGuild(rs);
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to load guild", e);
+        }
+        return null;
+    }
+
+    public GuildRecord findGuildByNameOrTag(String query) {
+        if (!available || query == null || query.isBlank()) return null;
+        String q = query.trim();
+        String sql = "SELECT id, name, tag, leader_uuid, motd, coins, tag_color, created_at FROM badapple_guilds WHERE LOWER(name) = LOWER(?) OR LOWER(tag) = LOWER(?) LIMIT 1";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, q);
+            ps.setString(2, q);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return readGuild(rs);
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to find guild", e);
+        }
+        return null;
+    }
+
+    public List<GuildRecord> listTopGuilds(int limit) {
+        List<GuildRecord> list = new ArrayList<>();
+        if (!available) return list;
+        String sql = "SELECT id, name, tag, leader_uuid, motd, coins, tag_color, created_at FROM badapple_guilds ORDER BY coins DESC, created_at ASC LIMIT ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, Math.max(1, Math.min(limit, 30)));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) list.add(readGuild(rs));
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to list guilds", e);
+        }
+        return list;
+    }
+
+    private GuildRecord readGuild(ResultSet rs) throws SQLException {
+        return new GuildRecord(
+                rs.getString("id"), rs.getString("name"), rs.getString("tag"),
+                rs.getString("leader_uuid"), rs.getString("motd"),
+                rs.getInt("coins"), rs.getString("tag_color"), rs.getLong("created_at"));
+    }
+
+    public GuildMemberRecord getGuildForPlayer(UUID uuid) {
+        if (!available || uuid == null) return null;
+        String sql = "SELECT uuid, player_name, guild_id, role, show_tag, joined_at FROM badapple_guild_members WHERE uuid = ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, uuid.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return new GuildMemberRecord(
+                            UUID.fromString(rs.getString("uuid")), rs.getString("player_name"),
+                            rs.getString("guild_id"), rs.getString("role"),
+                            rs.getInt("show_tag") == 1, rs.getLong("joined_at"));
+                }
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to load guild member", e);
+        }
+        return null;
+    }
+
+    public List<GuildMemberRecord> getGuildMembers(String guildId) {
+        List<GuildMemberRecord> list = new ArrayList<>();
+        if (!available || guildId == null) return list;
+        String sql = "SELECT uuid, player_name, guild_id, role, show_tag, joined_at FROM badapple_guild_members WHERE guild_id = ? ORDER BY joined_at ASC";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, guildId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(new GuildMemberRecord(
+                            UUID.fromString(rs.getString("uuid")), rs.getString("player_name"),
+                            rs.getString("guild_id"), rs.getString("role"),
+                            rs.getInt("show_tag") == 1, rs.getLong("joined_at")));
+                }
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to load guild members", e);
+        }
+        return list;
+    }
+
+    public boolean upsertGuildMember(UUID uuid, String playerName, String guildId, String role, boolean showTag) {
+        if (!available || uuid == null || guildId == null) return false;
+        String sql = """
+            INSERT INTO badapple_guild_members (uuid, player_name, guild_id, role, show_tag, joined_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (uuid) DO UPDATE SET
+                player_name = EXCLUDED.player_name,
+                guild_id = EXCLUDED.guild_id,
+                role = EXCLUDED.role,
+                show_tag = EXCLUDED.show_tag""";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, uuid.toString());
+            ps.setString(2, playerName == null ? "" : playerName);
+            ps.setString(3, guildId);
+            ps.setString(4, role == null ? "MEMBER" : role);
+            ps.setInt(5, showTag ? 1 : 0);
+            ps.setLong(6, System.currentTimeMillis());
+            ps.executeUpdate();
+            return true;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to upsert guild member", e);
+            return false;
+        }
+    }
+
+    public boolean removeGuildMember(UUID uuid) {
+        if (!available || uuid == null) return false;
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement("DELETE FROM badapple_guild_members WHERE uuid = ?")) {
+            ps.setString(1, uuid.toString());
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to remove guild member", e);
+            return false;
+        }
+    }
+
+    public void updateGuildField(String guildId, String motd, Integer coins, String tagColor, String leaderUuid) {
+        if (!available || guildId == null) return;
+        try (Connection conn = dataSource.getConnection()) {
+            if (motd != null) {
+                try (PreparedStatement ps = conn.prepareStatement("UPDATE badapple_guilds SET motd = ? WHERE id = ?")) {
+                    ps.setString(1, motd);
+                    ps.setString(2, guildId);
+                    ps.executeUpdate();
+                }
+            }
+            if (coins != null) {
+                try (PreparedStatement ps = conn.prepareStatement("UPDATE badapple_guilds SET coins = ? WHERE id = ?")) {
+                    ps.setInt(1, Math.max(0, coins));
+                    ps.setString(2, guildId);
+                    ps.executeUpdate();
+                }
+            }
+            if (tagColor != null) {
+                try (PreparedStatement ps = conn.prepareStatement("UPDATE badapple_guilds SET tag_color = ? WHERE id = ?")) {
+                    ps.setString(1, tagColor);
+                    ps.setString(2, guildId);
+                    ps.executeUpdate();
+                }
+            }
+            if (leaderUuid != null) {
+                try (PreparedStatement ps = conn.prepareStatement("UPDATE badapple_guilds SET leader_uuid = ? WHERE id = ?")) {
+                    ps.setString(1, leaderUuid);
+                    ps.setString(2, guildId);
+                    ps.executeUpdate();
+                }
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to update guild", e);
+        }
+    }
+
+    public void upsertGuildInvite(UUID targetUuid, String guildId, String inviterName, long ttlMs) {
+        if (!available || targetUuid == null || guildId == null) return;
+        String sql = """
+            INSERT INTO badapple_guild_invites (target_uuid, guild_id, inviter_name, expires_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (target_uuid, guild_id) DO UPDATE SET
+                inviter_name = EXCLUDED.inviter_name,
+                expires_at = EXCLUDED.expires_at""";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, targetUuid.toString());
+            ps.setString(2, guildId);
+            ps.setString(3, inviterName == null ? "" : inviterName);
+            ps.setLong(4, System.currentTimeMillis() + ttlMs);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to upsert guild invite", e);
+        }
+    }
+
+    public List<GuildInviteRecord> getGuildInvites(UUID targetUuid) {
+        List<GuildInviteRecord> list = new ArrayList<>();
+        if (!available || targetUuid == null) return list;
+        long now = System.currentTimeMillis();
+        String sql = "SELECT target_uuid, guild_id, inviter_name, expires_at FROM badapple_guild_invites WHERE target_uuid = ? AND expires_at > ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, targetUuid.toString());
+            ps.setLong(2, now);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(new GuildInviteRecord(
+                            UUID.fromString(rs.getString("target_uuid")),
+                            rs.getString("guild_id"),
+                            rs.getString("inviter_name"),
+                            rs.getLong("expires_at")));
+                }
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to load guild invites", e);
+        }
+        return list;
+    }
+
+    public void deleteGuildInvite(UUID targetUuid, String guildId) {
+        if (!available || targetUuid == null || guildId == null) return;
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement("DELETE FROM badapple_guild_invites WHERE target_uuid = ? AND guild_id = ?")) {
+            ps.setString(1, targetUuid.toString());
+            ps.setString(2, guildId);
+            ps.executeUpdate();
+        } catch (SQLException ignored) { }
+    }
+
+    // --- Parties ---
+
+    public boolean createParty(UUID leaderUuid, String leaderName, String serverName) {
+        if (!available || leaderUuid == null) return false;
+        long now = System.currentTimeMillis();
+        try (Connection conn = dataSource.getConnection()) {
+            try (PreparedStatement ps = conn.prepareStatement("""
+                INSERT INTO badapple_parties (leader_uuid, leader_name, server_name, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (leader_uuid) DO UPDATE SET
+                    leader_name = EXCLUDED.leader_name,
+                    server_name = EXCLUDED.server_name""")) {
+                ps.setString(1, leaderUuid.toString());
+                ps.setString(2, leaderName == null ? "" : leaderName);
+                ps.setString(3, serverName == null ? "" : serverName);
+                ps.setLong(4, now);
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps = conn.prepareStatement("""
+                INSERT INTO badapple_party_members (member_uuid, member_name, leader_uuid, joined_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (member_uuid) DO UPDATE SET
+                    member_name = EXCLUDED.member_name,
+                    leader_uuid = EXCLUDED.leader_uuid""")) {
+                ps.setString(1, leaderUuid.toString());
+                ps.setString(2, leaderName == null ? "" : leaderName);
+                ps.setString(3, leaderUuid.toString());
+                ps.setLong(4, now);
+                ps.executeUpdate();
+            }
+            return true;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to create party", e);
+            return false;
+        }
+    }
+
+    public void disbandParty(UUID leaderUuid) {
+        if (!available || leaderUuid == null) return;
+        String lid = leaderUuid.toString();
+        try (Connection conn = dataSource.getConnection()) {
+            try (PreparedStatement ps = conn.prepareStatement("DELETE FROM badapple_party_invites WHERE leader_uuid = ?")) {
+                ps.setString(1, lid);
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps = conn.prepareStatement("DELETE FROM badapple_party_members WHERE leader_uuid = ?")) {
+                ps.setString(1, lid);
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps = conn.prepareStatement("DELETE FROM badapple_parties WHERE leader_uuid = ?")) {
+                ps.setString(1, lid);
+                ps.executeUpdate();
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to disband party", e);
+        }
+    }
+
+    public PartyRecord getPartyForMember(UUID memberUuid) {
+        if (!available || memberUuid == null) return null;
+        String sql = """
+            SELECT p.leader_uuid, p.leader_name, p.server_name, p.created_at
+            FROM badapple_party_members m
+            JOIN badapple_parties p ON p.leader_uuid = m.leader_uuid
+            WHERE m.member_uuid = ?""";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, memberUuid.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return new PartyRecord(
+                            UUID.fromString(rs.getString("leader_uuid")),
+                            rs.getString("leader_name"),
+                            rs.getString("server_name"),
+                            rs.getLong("created_at"));
+                }
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to load party", e);
+        }
+        return null;
+    }
+
+    public List<PartyMemberRecord> getPartyMembers(UUID leaderUuid) {
+        List<PartyMemberRecord> list = new ArrayList<>();
+        if (!available || leaderUuid == null) return list;
+        String sql = "SELECT member_uuid, member_name, leader_uuid, joined_at FROM badapple_party_members WHERE leader_uuid = ? ORDER BY joined_at ASC";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, leaderUuid.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(new PartyMemberRecord(
+                            UUID.fromString(rs.getString("member_uuid")),
+                            rs.getString("member_name"),
+                            UUID.fromString(rs.getString("leader_uuid")),
+                            rs.getLong("joined_at")));
+                }
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to load party members", e);
+        }
+        return list;
+    }
+
+    public boolean addPartyMember(UUID memberUuid, String memberName, UUID leaderUuid) {
+        if (!available || memberUuid == null || leaderUuid == null) return false;
+        String sql = """
+            INSERT INTO badapple_party_members (member_uuid, member_name, leader_uuid, joined_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (member_uuid) DO UPDATE SET
+                member_name = EXCLUDED.member_name,
+                leader_uuid = EXCLUDED.leader_uuid,
+                joined_at = EXCLUDED.joined_at""";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, memberUuid.toString());
+            ps.setString(2, memberName == null ? "" : memberName);
+            ps.setString(3, leaderUuid.toString());
+            ps.setLong(4, System.currentTimeMillis());
+            ps.executeUpdate();
+            return true;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to add party member", e);
+            return false;
+        }
+    }
+
+    public boolean removePartyMember(UUID memberUuid) {
+        if (!available || memberUuid == null) return false;
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement("DELETE FROM badapple_party_members WHERE member_uuid = ?")) {
+            ps.setString(1, memberUuid.toString());
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to remove party member", e);
+            return false;
+        }
+    }
+
+    public boolean promotePartyLeader(UUID oldLeaderUuid, UUID newLeaderUuid, String newLeaderName) {
+        if (!available || oldLeaderUuid == null || newLeaderUuid == null) return false;
+        String oldId = oldLeaderUuid.toString();
+        String newId = newLeaderUuid.toString();
+        try (Connection conn = dataSource.getConnection()) {
+            try (PreparedStatement ps = conn.prepareStatement("UPDATE badapple_parties SET leader_uuid = ?, leader_name = ? WHERE leader_uuid = ?")) {
+                ps.setString(1, newId);
+                ps.setString(2, newLeaderName == null ? "" : newLeaderName);
+                ps.setString(3, oldId);
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps = conn.prepareStatement("UPDATE badapple_party_members SET leader_uuid = ? WHERE leader_uuid = ?")) {
+                ps.setString(1, newId);
+                ps.setString(2, oldId);
+                ps.executeUpdate();
+            }
+            return true;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to promote party leader", e);
+            return false;
+        }
+    }
+
+    public void updatePartyServer(UUID leaderUuid, String serverName) {
+        if (!available || leaderUuid == null || serverName == null) return;
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement("UPDATE badapple_parties SET server_name = ? WHERE leader_uuid = ?")) {
+            ps.setString(1, serverName);
+            ps.setString(2, leaderUuid.toString());
+            ps.executeUpdate();
+        } catch (SQLException ignored) { }
+    }
+
+    public void upsertPartyInvite(UUID targetUuid, UUID leaderUuid, String leaderName, long ttlMs) {
+        if (!available || targetUuid == null || leaderUuid == null) return;
+        String sql = """
+            INSERT INTO badapple_party_invites (target_uuid, leader_uuid, leader_name, expires_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (target_uuid, leader_uuid) DO UPDATE SET
+                leader_name = EXCLUDED.leader_name,
+                expires_at = EXCLUDED.expires_at""";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, targetUuid.toString());
+            ps.setString(2, leaderUuid.toString());
+            ps.setString(3, leaderName == null ? "" : leaderName);
+            ps.setLong(4, System.currentTimeMillis() + ttlMs);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to upsert party invite", e);
+        }
+    }
+
+    public List<PartyInviteRecord> getPartyInvites(UUID targetUuid) {
+        List<PartyInviteRecord> list = new ArrayList<>();
+        if (!available || targetUuid == null) return list;
+        long now = System.currentTimeMillis();
+        String sql = "SELECT target_uuid, leader_uuid, leader_name, expires_at FROM badapple_party_invites WHERE target_uuid = ? AND expires_at > ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, targetUuid.toString());
+            ps.setLong(2, now);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(new PartyInviteRecord(
+                            UUID.fromString(rs.getString("target_uuid")),
+                            UUID.fromString(rs.getString("leader_uuid")),
+                            rs.getString("leader_name"),
+                            rs.getLong("expires_at")));
+                }
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to load party invites", e);
+        }
+        return list;
+    }
+
+    public void deletePartyInvite(UUID targetUuid, UUID leaderUuid) {
+        if (!available || targetUuid == null || leaderUuid == null) return;
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement("DELETE FROM badapple_party_invites WHERE target_uuid = ? AND leader_uuid = ?")) {
+            ps.setString(1, targetUuid.toString());
+            ps.setString(2, leaderUuid.toString());
+            ps.executeUpdate();
+        } catch (SQLException ignored) { }
     }
 
     private List<String> fromJsonList(String json) {

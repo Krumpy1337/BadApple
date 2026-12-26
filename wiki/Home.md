@@ -1,6 +1,6 @@
 # BadApple Wiki
 
-Welcome to the **BadApple v2.0.0** documentation. BadApple is an all-in-one Paper, Purpur, and Velocity network management suite built for **Java 25** and **Paper 26.4.1** with zero hard dependencies.
+Welcome to the **BadApple v2.1.0** documentation. BadApple is an all-in-one Paper, Purpur, and Velocity network management suite built for **Java 25** and **Paper 26.4.1** with zero hard dependencies.
 
 - **Repository:** [github.com/Krumpy1337/BadApple](https://github.com/Krumpy1337/BadApple)
 - **Maintainer:** [Krumpy1337](https://github.com/Krumpy1337)
@@ -14,9 +14,7 @@ Welcome to the **BadApple v2.0.0** documentation. BadApple is an all-in-one Pape
 
 ## Quick Start
 
-1. Drop `BadApple-2.0.0.jar` into `plugins/` on a **Paper 26.4.1** (Java 25) server.
+1. Drop `BadApple-2.1.0.jar` into `plugins/` on a **Paper 26.4.1** (Java 25) server.
 2. Start the server once to generate `plugins/BadApple/config.yml`, default ranks in `groups/`, and progression ladders in `tracks/`.
-3. Run `/admin` in game to toggle server settings, switch Server Mode (`Lobby`, `SMP`, `Creative`, `Minigame`), or install ViaVersion/ViaBackwards/Geyser from Modrinth.
-4. Run `/chatmenu` to configure chat lock, slowmode, blocked words, and MiniMessage chat styling.
-5. Run `/groupmenu` to edit rank prefixes, weights, inheritance, and permissions visually.
-6. For multi-server Velocity networks, set `storage.type: "postgres"` and `proxy.type: "velocity"` in `config.yml`.
+3. Join the server and run `/setup` to launch the guided **Instance Setup Wizard** (Standalone vs. Velocity Network, Profile, PostgreSQL sync, and Nodeyard Cloud Deployer).
+4. Run `/admin`, `/chatmenu`, `/serverbio`, `/tablist`, or `/npc` in game to customize your network.

@@ -36,6 +36,10 @@ public final class ServerSelector implements PluginMessageListener {
         return new NamespacedKey(plugin, KEY_NAME);
     }
 
+    public static List<String> getDiscoveredServers() {
+        return new ArrayList<>(DISCOVERED_SERVERS);
+    }
+
     public static void requestServerList(BadApple plugin, Player player) {
         if (plugin == null || player == null || !plugin.isVelocityProxy()) return;
         try {
@@ -117,6 +121,7 @@ public final class ServerSelector implements PluginMessageListener {
         }
 
         int closeSlot = size - 5;
+        MenuNavigation.placeBackButton(inv, size - 6, player);
         if (closeSlot >= 0 && inv.getItem(closeSlot) == null) {
             inv.setItem(closeSlot, GuiItemFactory.createCloseButton());
         }

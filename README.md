@@ -2,14 +2,14 @@
   <img src="assets/banner.png" alt="BadApple Banner" width="100%" />
 </p>
 
-# BadApple v2.0.0
+# BadApple v2.1.0
 
 [![Java 25](https://img.shields.io/badge/Java-25-orange.svg)](https://adoptium.net/)
 [![Paper 26.4.1](https://img.shields.io/badge/Paper-26.4.1-blue.svg)](https://papermc.io/)
 [![Velocity Network](https://img.shields.io/badge/Proxy-Velocity-00bcd4.svg)](https://papermc.io/software/velocity)
 [![HTTP API v1](https://img.shields.io/badge/HTTP%20API-v1-4caf50.svg)](docs/API.md)
 
-**BadApple** is an all-in-one, GUI-first **Paper / Purpur / Velocity** network management suite. It replaces half a dozen separate plugins with a single zero-dependency jar covering **ranks & permissions**, **cross-server PostgreSQL sync**, **interactive `/chatmenu` moderation & MiniMessage styling**, **in-game Modrinth plugin installer**, **cosmetics & coin economy**, **async chunk pre-generation**, **staff moderation & player profiles**, **Lobby mode**, and an **authenticated HTTP API v1** for external web dashboards.
+**BadApple** is an all-in-one, GUI-first **Paper / Purpur / Velocity** network management suite. It replaces a dozen separate plugins with a single zero-dependency jar covering **`/setup` server fleet & Nodeyard cloud deployment**, **5-track ranks & ghost `Server Owner` permissions**, **cross-server PostgreSQL sync**, **`/worldsetup` & `/npc` Studio (NPCs, Coin Shops, Quests)**, **`/myprofile` & cross-server Friends/Parties/Guilds**, **`/collectibles` & custom Lobby pets**, **`/chatmenu`**, **`/serverbio` & `/tablist`**, **Modrinth `/plugins`**, **Staff `/2fa` & OP lock**, and an **authenticated HTTP API v1**.
 
 ---
 
@@ -18,31 +18,43 @@
 ```mermaid
 flowchart LR
     Players["Java & Bedrock Players (Geyser/ViaVersion)"] --> Velocity["Velocity Proxy (Lobby / SMP Routing)"]
-    Velocity --> Lobby["Lobby Backend (Paper 26.4.1 + BadApple v2.0.0)"]
-    Velocity --> SMP["SMP / Creative / Minigame Backends (Paper 26.4.1 + BadApple v2.0.0)"]
-    Lobby <-->|"HikariCP Sync: Ranks, Economy, Bans, Chat, Heartbeats"| Postgres[("PostgreSQL Database")]
-    SMP <-->|"HikariCP Sync: Ranks, Economy, Bans, Chat, Heartbeats"| Postgres
-    Panel["Web Control Panel (TLS Reverse Proxy)"] -->|"Bearer Auth HTTP API v1 (:8787)"| Lobby
-    Panel -->|"Bearer Auth HTTP API v1 (:8787)"| SMP
+    Velocity --> Lobby["Lobby Backend (Paper 26.4.1 + BadApple v2.1.0)"]
+    Velocity --> SMP["SMP / Creative / Minigame Backends (Paper 26.4.1 + BadApple v2.1.0)"]
+    Lobby <-->|"HikariCP Sync: Ranks, Economy, Social, Chat, Heartbeats"| Postgres[("PostgreSQL Database")]
+    SMP <-->|"HikariCP Sync: Ranks, Economy, Social, Chat, Heartbeats"| Postgres
+    Panel["Web Control Panel / Nodeyard"] <-->|"Bearer HTTP API v1 (:8787) + /setup Webhooks"| Lobby
+    Panel <-->|"Bearer HTTP API v1 (:8787) + /setup Webhooks"| SMP
 ```
 
 ---
 
 ## Key Features
 
-### Ranks, Permissions, & Tracks
+### Ranks, Permissions, Tracks & Ghost Owner
+- **5 Progression Tracks (21 Default Ranks):** `users` (`Copper` → `Iron` → `Gold` → `Emerald` → `Diamond`), `creators` (`Twitch` → `YouTube` → `Partner`), `builders` (`JrBuilder` → `Builder` → `Architect`), `moderation` (`Trainee` → `Support` → `Mod` → `SeniorMod` → `Admin`), and `developers` (`JrDev` → `Developer` → `SeniorDev`), plus `Beta` (`badapple.maintenance.bypass`) and `Champion`.
+- **Zero Surface Wildcards + Ghost `Server Owner`:** `"*"` is stripped from all visible groups; an invisible `Server Owner` ghost role (`/badapple owner <status|list|grant|revoke>`) grants `*` + `badapple.*` under the hood while displaying any assigned surface rank.
 - **YAML, SQLite, or PostgreSQL (HikariCP):** Seamless per-server or multi-server cross-sync (`storage.type: yaml | sqlite | postgres`).
-- **Recursive Inheritance & Weights:** Weight-sorted tab list, rank prefixes/suffixes, and progression tracks (`/group`, `/groupmenu`).
 - **Zero Hard Dependencies:** Works completely standalone — **Vault** and **PlaceholderAPI** are optional soft-hooks registered automatically only if present.
 
-### Visual Admin & Management Portals
-- **`/admin` — Server Admin Portal:** Toggle Maintenance Mode, World PvP, Whitelist, Difficulty, Day/Night/Weather, Global Cosmetics, Join/Quit Announcements, Server Mode (`Lobby` / `SMP` / `Creative` / `Minigame`), Cross-Server Chat, Cross-Version Bridges, and Config Reload.
+### Server Fleet, `/setup` Wizard & Nodeyard Cloud Deployer
+- **`/setup` Fleet Hub & First-Time Setup Wizard:** Automatically detects fresh installs and prompts admins/owners on join. View all deployed servers (from Nodeyard API, Velocity `GetServers`, or SQL heartbeats), click to connect, and configure Standalone vs. Velocity Multi-Server topology, Server Profile, and PostgreSQL sync with a live JDBC test.
+- **Nodeyard Auto-Connected Deployer (`/setup deploy`):** When linked to Nodeyard (`nodeyard-link.yml` or `/setup link`), inspects live license quota (`Instances`, `vCPUs`, `RAM`, `Disk`) and deploys auto-connected Paper or Velocity servers directly from in-game.
+
+### Visual Admin, NPC Studio & World Builder
+- **`/admin` — Server Admin Portal:** Toggle Maintenance Mode, World PvP, Whitelist, Difficulty, Day/Night/Weather, Global Cosmetics, Join/Quit Announcements, Server Mode (`Lobby` / `SMP` / `Creative` / `Minigame`), Cross-Server Chat, Cross-Version Bridges, Staff 2FA, Vanilla OP Lock, and shortcuts to `/setup`, `/serverbio`, and `/tablist`.
+- **`/worldsetup` (`/ws`, `/buildmode`) & `/npc` Studio:** Crash-safe inventory stashing & hotbar builder wands for placing, editing, and moving **Mannequin / Villager / Mob NPCs**, **Coin Shops**, and **`/quests` Story Quests**.
+- **`/serverbio` & `/tablist` (`/tabname`):** MiniMessage 2-line server list MOTD & max-slot customizer plus dynamic tablist header/footer & custom player tab names.
 - **`/chatmenu` (`/chat`, `/cm`) — Chat Management & Styling:**
   - Global chat lock/mute, chat clear, configurable slowmode (`0–300s`), anti-spam flood/duplicate guard, `@mentions` ping chime, and an interactive **Blocked Words Filter** GUI.
   - Live styling for server tags (`{server}`), separators, name colors, message colors, join/quit templates (`{player}`), safe player colors/gradients (`badapple.chat.color`), and 4 one-click style presets + live preview.
 - **`/plugins` (`/pl`) — In-Game Modrinth Plugin Manager & Config Editor:** Search and browse Modrinth plugins directly from an inventory GUI, install or update jars, inspect plugin metadata, toggle booleans or edit `config.yml` values in chat, and safely remove jars.
 - **`/admin` → Cross-Version & Bridges:** 1-click Modrinth installer/updater for **ViaVersion**, **ViaBackwards**, **ViaRewind**, and **Geyser-Spigot**.
-- **`/dev` — Developer Console:** Inspect HikariCP/SQLite/PostgreSQL status & table row counts, JVM heap & GC metrics, loaded worlds, and HTTP API key/bind diagnostics.
+- **`/dev` — Developer Console:** Inspect HikariCP/SQLite/PostgreSQL status & table row counts, JVM heap & GC metrics, loaded worlds, HTTP API status, and verbose debug logging (`verbose-log.txt`).
+
+### Social Hub, Collectibles, Lobby Mode & Security
+- **`/myprofile`, `/collectibles` & `/store`:** Player Hub (language, standing, quests, achievements, social links), Lobby hats/outfits/gadgets & custom following **Pets**, and progressive F2P Coin rank upgrades in `/store`.
+- **Cross-Server Social Suite:** `/friend`, `/party` (`/pc`), and `/guild` (`/gc`) synced across SQLite/PostgreSQL.
+- **Staff Security:** Optional **`/2fa`** PIN verification per login, default-off **Vanilla OP Security Lock**, and **`/testing <group|off>`** (`/su`) local-only group simulator.
 
 ### Network, Lobby Mode, & Player Experience
 - **Velocity Integration & Live `/compass`:** Dynamic `server-selector` from `config.yml` enriched with live `badapple_servers` PostgreSQL heartbeats showing **Online/Offline**, player count, and **TPS**.
@@ -86,9 +98,18 @@ flowchart LR
 | `/msg <player> <msg>` | `/tell`, `/w`, `/whisper` | *None* | Send a cross-server private message |
 | `/r <msg>` | `/reply` | *None* | Reply to the last private message |
 | `/tpa <player>` | — | *None* | Request to teleport to a staff member |
+| `/myprofile [player]` | `/me`, `/myaccount` | *None* | Open Player Hub (Language, Standing, Quests, Social) |
+| `/collectibles [tab]` | `/wardrobe`, `/pets`, `/gadgets` | *None* | Equip Lobby hats, outfits, gadgets & custom pets |
+| `/quests` | `/quest`, `/q` | *None* | View active and available story quests |
+| `/store` | `/ranks`, `/perks`, `/rankstore` | *None* | View Rank Store & progressive F2P Coin upgrades |
+| `/friend <subcommand>` | `/friends`, `/f` | *None* | Manage cross-server Friends list |
+| `/party <subcommand>` | `/p` (`/pc` chat) | *None* | Manage cross-server Party & leader warps |
+| `/guild <subcommand>` | `/clan`, `/g` (`/gc` chat) | *None* | Manage cross-server Guild / Clan & bank |
+| `/tabname [name\|clear]` | `/mytabname`, `/settabname` | *None* | Set or clear your custom tablist name |
 | `/cosmetics` | — | `badapple.cosmetics` | Open Cosmetics GUI & coin shop |
 | `/compass` | — | `badapple.tp` | Open live Velocity Server Selector |
-| `/sc [message]` | `/staffchat` | `badapple.punish` | Toggle or send cross-server staff chat |
+| `/sc [message]` | `/staffchat` | `badapple.staffchat` | Toggle or send cross-server staff chat |
+| `/2fa <subcommand>` | `/twofa`, `/staff2fa` | `badapple.2fa` | Manage staff 2FA PIN verification |
 | `/profile <player>` | `/playerprofile`, `/inspect` | `badapple.punish` | Open staff player inspection GUI |
 | `/punishmenu` | — | `badapple.punish` | Open moderation & punishment GUI |
 | `/unban <player>` | — | `badapple.punish` | Unban a player across the network |
@@ -100,6 +121,12 @@ flowchart LR
 | `/nickname <nick\|clear> [player]` | `/nick` | `badapple.nickname` (`badapple.nickname.other`) | Set or clear display nickname |
 | `/broadcast <message>` | — | `badapple.broadcast` | Send server-wide announcement |
 | `/admin` | `/badappleadmin`, `/baadmin` | `badapple.admin` | Open Server Admin Portal GUI |
+| `/setup [subcommand]` | — | `badapple.setup` | Server Fleet Hub, Setup Wizard & Nodeyard Deployer |
+| `/worldsetup [on\|off]` | `/buildmode`, `/ws` | `badapple.worldsetup` | Toggle World Builder mode & hotbar tools |
+| `/npc [subcommand]` | `/npcs`, `/badapplenpc` | `badapple.npc` | Open NPC, Shop & Quest Studio |
+| `/serverbio [subcommand]` | `/motd`, `/motdmenu`, `/biomenu` | `badapple.admin` | Customize server list MOTD & max player slots |
+| `/tablist [subcommand]` | `/tabmenu`, `/tabconfig` | `badapple.tablist` | Open Tablist Manager GUI & custom tab names |
+| `/testing <group\|off>` | `/su` | `badapple.testing` | Simulate another group with local-only `(testing)` prefix |
 | `/chatmenu [clear\|mute\|slow\|preview]` | `/chat`, `/chatconfig`, `/cm` | `badapple.chat` | Open Chat Management & Styling GUI |
 | `/group <subcommand>` | — | `badapple.group` | CLI group & permission management |
 | `/groupmenu` | — | `badapple.group` | Visual Group Manager GUI |
@@ -108,11 +135,12 @@ flowchart LR
 | `/chunkmenu` | — | `badapple.chunkpregeneration` | Open async Chunk Pre-Generation GUI |
 | `/chunkpregeneration` | `/chunkpregen`, `/pregen` | `badapple.chunkpregeneration` | CLI chunk pregen status/pause/resume/cancel |
 | `/api [status\|generate\|rotate\|revoke\|url]` | — | `badapple.api` | Manage HTTP API v1 bearer key & public URL |
-| `/badapple <reload\|version\|admin>` | `/ba` | `badapple.admin` | Reload config, groups, and tracks |
-| `/dev` | `/devmenu`, `/badeveloper` | `badapple.dev` | Open Developer Console (SQL, JVM, API) |
+| `/badapple <reload\|version\|admin\|owner>` | `/ba` | `badapple.admin` | Reload config/groups or manage Ghost `Server Owner` |
+| `/dev` | `/devmenu`, `/badeveloper` | `badapple.dev` | Open Developer Console (SQL, JVM, API, Debug) |
 
 Additional permission nodes:
 - `badapple.chat.color`: Allows safe `&` colors, hex codes, `<gradient:...>`, and `<rainbow>` tags in chat (click/hover tags are stripped).
+- `badapple.maintenance.bypass`: Allows joining while maintenance mode is enabled (granted to `Beta` and staff+).
 - `badapple.bypass`: Bypasses chat mute, slowmode, anti-spam, word filter, and maintenance kick.
 - `badapple.*`: Wildcard granting all BadApple permissions.
 
@@ -124,10 +152,10 @@ Additional permission nodes:
 - **Java:** **Java 25** (recommended JVM flags: `-XX:+UseCompactObjectHeaders` with Paper G1GC flags).
 - **Optional:** Velocity proxy, PostgreSQL (for multi-server sync), Vault, PlaceholderAPI, ViaVersion/ViaBackwards, Geyser-Spigot.
 
-1. Download `BadApple-2.0.0.jar` from [GitHub Releases](https://github.com/Krumpy1337/BadApple/releases) and place it in `plugins/`.
+1. Download `BadApple-2.1.0.jar` from [GitHub Releases](https://github.com/Krumpy1337/BadApple/releases) and place it in `plugins/`.
 2. Start your server to generate `plugins/BadApple/config.yml`, `groups/`, and `tracks/`.
-3. Configure `storage.type` (`sqlite` for single server, `postgres` for multi-server Velocity networks) and `proxy.type: "velocity"` if behind Velocity.
-4. Run `/admin` or `/chatmenu` in game to customize server mode, chat styling, cross-version bridges, and ranks.
+3. Join the server and run `/setup` to launch the guided **Instance Setup Wizard** (or link your Nodeyard panel for cloud deploys).
+4. Run `/admin`, `/chatmenu`, `/serverbio`, `/tablist`, or `/npc` in game to customize your network.
 
 ---
 

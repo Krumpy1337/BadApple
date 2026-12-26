@@ -1,6 +1,6 @@
 # Publishing BadApple on Modrinth
 
-Use this checklist to publish **BadApple v2.0.0** on [Modrinth](https://modrinth.com) and enable automatic publishing for all future GitHub releases.
+Use this checklist to publish **BadApple v2.1.0** on [Modrinth](https://modrinth.com) and enable automatic publishing for all future GitHub releases.
 
 ---
 
@@ -48,12 +48,13 @@ All Modrinth media assets are ready in `assets/`:
 
 ## Highlights
 
-- **Visual `/admin` Portal:** Toggle Maintenance, PvP, Whitelist, Difficulty, Day/Night/Weather, Global Cosmetics, Server Mode (`Lobby` / `SMP` / `Creative` / `Minigame`), Cross-Server Chat, and 1-click Modrinth installers for **ViaVersion, ViaBackwards, ViaRewind, & Geyser**.
-- **Interactive `/chatmenu`:** Global chat lock/mute, chat clear, slowmode (`0–300s`), anti-spam flood/duplicate guard, **Blocked Words Filter GUI**, `@mentions` chimes, safe player colors/gradients (`badapple.chat.color`), custom formats, and 4 one-click style presets.
+- **Visual `/admin` Portal & `/setup` Fleet Manager:** Toggle Maintenance, PvP, Whitelist, Difficulty, Day/Night/Weather, Global Cosmetics, Server Mode (`Lobby` / `SMP` / `Creative` / `Minigame`), Cross-Server Chat, Staff 2FA, Vanilla OP Lock, and 1-click Modrinth installers for **ViaVersion, ViaBackwards, ViaRewind, & Geyser**. Manage deployed servers, run the First-Time Setup Wizard, and deploy auto-connected servers via Nodeyard webhooks in `/setup`.
+- **`/worldsetup` & `/npc` Studio:** Crash-safe hotbar builder mode (`/worldsetup`) for placing **Mannequin / Villager / Mob NPCs**, **Coin Shops**, and **`/quests` Story Quests**.
+- **5-Track Ranks, Ghost `Server Owner` & Progressive `/store`:** `users`, `creators`, `builders`, `moderation`, and `developers` tracks plus `Beta` (maintenance bypass) and `Champion`; zero `"*"` on surface groups with an invisible `Server Owner` ghost role (`/badapple owner`); F2P Coin rank upgrades in `/store`.
+- **Player Hub (`/myprofile`), Collectibles & Social Suite:** Multi-language Player Hub, Lobby hats/outfits/gadgets, custom following **Pets** (`/collectibles`), plus cross-server `/friend`, `/party` (`/pc`), and `/guild` (`/gc`).
+- **Branding & Chat (`/chatmenu`, `/serverbio`, `/tablist`):** Global chat lock/mute, slowmode, anti-spam, blocked words filter, `@mentions`, 4 presets, Hypixel-style 2-line server MOTD & slot presets, and custom tablist headers/footers/names.
 - **In-Game `/plugins` Modrinth Manager:** Search, browse, install, update, configure (`config.yml` editor), and remove plugins without leaving Minecraft.
-- **Ranks, Tracks & Cross-Server PostgreSQL Sync:** YAML, SQLite, or PostgreSQL (HikariCP) sync for ranks, permissions, economy, bans, chat, staff chat, PMs, broadcasts, and live `/compass` server heartbeats.
-- **Lobby Mode & Player Tools:** Adventure mode, double-jump, Speed II, player visibility preferences, `/cosmetics` coin shop, `/bal`/`/pay`/`/baltop`, `/profile`, `/punishmenu`, `/chunkmenu` async pre-generator, `/dev` SQL/JVM console, and `/help`.
-- **Authenticated HTTP API v1:** Localhost REST API behind SHA-256 Bearer tokens for web control panels.
+- **Authenticated HTTP API v1:** Localhost REST API behind SHA-256 Bearer tokens for web control panels and Nodeyard webhook linking.
 - **Zero Hard Dependencies:** Vault and PlaceholderAPI are optional soft-hooks.
 ```
 

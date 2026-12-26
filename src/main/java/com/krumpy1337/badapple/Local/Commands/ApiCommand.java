@@ -1,5 +1,7 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Local.Management.ServerApi;
 import net.md_5.bungee.api.chat.ClickEvent;
@@ -30,7 +32,7 @@ public final class ApiCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage("Only an in-game operator can manage API keys. Keys are never printed to the console.");
             return true;
         }
-        if (!player.isOp() && !player.hasPermission("badapple.api")) {
+        if (!VanillaOpManager.isEffectiveOp(player) && !player.hasPermission("badapple.api")) {
             player.sendMessage("§cYou do not have permission to manage API keys.");
             return true;
         }

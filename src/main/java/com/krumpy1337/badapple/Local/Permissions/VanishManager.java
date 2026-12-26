@@ -51,11 +51,12 @@ public final class VanishManager {
         }
 
         BadApple plugin = BadApple.getPlugin(BadApple.class);
+        GroupManager gm = new GroupManager();
         for (Player other : Bukkit.getOnlinePlayers()) {
             if (other == player) {
                 continue;
             }
-            if (vanishState) {
+            if (vanishState || gm.isPlayersHidden(other)) {
                 other.hidePlayer(plugin, player);
             } else {
                 other.showPlayer(plugin, player);

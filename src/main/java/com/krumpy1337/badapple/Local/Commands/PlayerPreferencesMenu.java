@@ -1,12 +1,17 @@
 package com.krumpy1337.badapple.Local.Commands;
 
 import com.krumpy1337.badapple.BadApple;
+import com.krumpy1337.badapple.Global.TextUtil;
+import com.krumpy1337.badapple.Local.Collectibles.PetCompanionManager;
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
+import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
+import com.krumpy1337.badapple.Local.NPC.NpcManager;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import com.krumpy1337.badapple.Local.Permissions.VanishManager;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Material;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -25,10 +30,22 @@ import java.util.List;
 public final class PlayerPreferencesMenu implements Listener {
     private final BadApple plugin;
     private final GroupManager groupManager;
+    private TablistMenuCommand tablistMenu;
+    private NpcManager npcManager;
+    private PetCompanionManager petManager;
 
     public PlayerPreferencesMenu(BadApple plugin, GroupManager groupManager) {
         this.plugin = plugin;
         this.groupManager = groupManager;
+    }
+
+    public void setTablistMenu(TablistMenuCommand tablistMenu) {
+        this.tablistMenu = tablistMenu;
+    }
+
+    public void setEntityHooks(NpcManager npcManager, PetCompanionManager petManager) {
+        this.npcManager = npcManager;
+        this.petManager = petManager;
     }
 
     public void openMenu(Player player) {
@@ -50,6 +67,13 @@ public final class PlayerPreferencesMenu implements Listener {
                 doubleJump ? "§bDouble-Jump: §aON" : "§bDouble-Jump: §cOFF",
                 List.of("§7Toggle lobby double-jump.", "§eClick to toggle.")));
 
+        String customTab = groupManager.getCustomTabName(player);
+        boolean canTabName = tablistMenu != null && tablistMenu.canUseCustomTabName(player);
+        inv.setItem(14, GuiItemFactory.createItem(Material.NAME_TAG, "§eCustom Tablist Name",
+                List.of("§7Current: " + (customTab.isEmpty() ? "§8Default (" + player.getName() + ")" : "§r" + TextUtil.toLegacySection(customTab)),
+                        canTabName ? "§eLeft-click: Set in chat" : "§cRestricted to higher ranks",
+                        canTabName ? "§cRight-click: Clear custom name" : "§7Ask staff or upgrade rank")));
+
         boolean allowMsg = groupManager.isPrivateMessagesEnabled(player);
         inv.setItem(15, GuiItemFactory.createItem(Material.PAPER,
                 allowMsg ? "§aPrivate Messages: §aON" : "§aPrivate Messages: §cOFF",
@@ -60,19 +84,40 @@ public final class PlayerPreferencesMenu implements Listener {
                 speed ? "§6Lobby Speed Boost: §aON" : "§6Lobby Speed Boost: §cOFF",
                 List.of("§7Toggle Speed II in lobby mode.", "§eClick to toggle.")));
 
+        MenuNavigation.placeBackButton(inv, 21, player);
         inv.setItem(22, GuiItemFactory.createCloseButton());
         GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
         player.openInventory(inv);
     }
 
-    public void applyPlayerVisibility(Player player) {
-        boolean hidden = groupManager.isPlayersHidden(player);
+    public void applyPlayerVisibility(Player viewer) {
+        if (viewer == null || !viewer.isOnline()) return;
+        boolean hidePlayers = groupManager.isPlayersHidden(viewer);
         for (Player other : Bukkit.getOnlinePlayers()) {
-            if (other.equals(player)) continue;
-            if (hidden || VanishManager.isVanished(other)) {
-                player.hidePlayer(plugin, other);
+            if (other.equals(viewer) || other.hasMetadata("NPC")) continue;
+            if (npcManager != null && npcManager.isNpcEntity(other)) continue;
+
+            boolean shouldHide = hidePlayers || VanishManager.isVanished(other);
+            Entity pet = petManager != null ? petManager.getActivePetEntity(other.getUniqueId()) : null;
+            if (shouldHide) {
+                viewer.hidePlayer(plugin, other);
+                if (pet != null) viewer.hideEntity(plugin, pet);
             } else {
-                player.showPlayer(plugin, other);
+                viewer.showPlayer(plugin, other);
+                if (pet != null) viewer.showEntity(plugin, pet);
+            }
+        }
+        if (npcManager != null) {
+            npcManager.ensureVisibleTo(viewer);
+        }
+    }
+
+    public void refreshVisibilityOnJoin(Player joiningPlayer) {
+        if (joiningPlayer == null || !joiningPlayer.isOnline()) return;
+        applyPlayerVisibility(joiningPlayer);
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            if (!viewer.equals(joiningPlayer)) {
+                applyPlayerVisibility(viewer);
             }
         }
     }
@@ -85,6 +130,7 @@ public final class PlayerPreferencesMenu implements Listener {
 
         event.setCancelled(true);
         if (event.getClickedInventory() != top) return;
+        if (MenuNavigation.handleBackClick(player, event.getCurrentItem())) return;
 
         switch (event.getSlot()) {
             case 10 -> {
@@ -108,6 +154,16 @@ public final class PlayerPreferencesMenu implements Listener {
                 }
                 player.sendMessage("§7Lobby double-jump set to " + (next ? "§aON" : "§cOFF"));
                 openMenu(player);
+            }
+            case 14 -> {
+                if (tablistMenu == null) return;
+                if (event.getClick().isRightClick()) {
+                    groupManager.setCustomTabName(player, "");
+                    player.sendMessage("§aCleared your custom tablist name.");
+                    openMenu(player);
+                } else {
+                    tablistMenu.promptSelfTabName(player, () -> openMenu(player));
+                }
             }
             case 15 -> {
                 boolean next = !groupManager.isPrivateMessagesEnabled(player);

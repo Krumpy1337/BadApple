@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
+import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
 import com.krumpy1337.badapple.Local.Permissions.GroupConfig;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import org.bukkit.Bukkit;
@@ -92,6 +93,7 @@ public final class PluginsMenuCommand implements CommandExecutor, Listener, TabC
             player.sendMessage("§cAdmin rank or higher required.");
             return true;
         }
+        MenuNavigation.reset(player);
         dispatchArgs(player, args);
         return true;
     }
@@ -115,6 +117,7 @@ public final class PluginsMenuCommand implements CommandExecutor, Listener, TabC
         event.setCancelled(true);
         String rest = raw.substring(matched.length()).trim();
         String[] args = rest.isEmpty() ? new String[0] : rest.split("\\s+");
+        MenuNavigation.reset(player);
         dispatchArgs(player, args);
     }
 
@@ -188,6 +191,7 @@ public final class PluginsMenuCommand implements CommandExecutor, Listener, TabC
         inv.setItem(46, GuiItemFactory.createItem(Material.NETHER_STAR, "§dBrowse Popular",
                 List.of("§7View top downloaded Paper/Spigot", "§7plugins on Modrinth.")));
         if (current > 0) inv.setItem(47, GuiItemFactory.createItem(Material.ARROW, "§ePrevious Page", Collections.emptyList()));
+        MenuNavigation.placeBackButton(inv, 48, player);
         inv.setItem(49, GuiItemFactory.createCloseButton());
         if (current + 1 < totalPages) inv.setItem(51, GuiItemFactory.createItem(Material.ARROW, "§eNext Page", Collections.emptyList()));
         GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
@@ -439,6 +443,7 @@ public final class PluginsMenuCommand implements CommandExecutor, Listener, TabC
 
         ItemStack item = event.getCurrentItem();
         if (item == null || item.getType() == Material.AIR) return;
+        if (MenuNavigation.handleBackClick(player, item)) return;
 
         int slot = event.getSlot();
         String val = readTag(item);
@@ -475,8 +480,11 @@ public final class PluginsMenuCommand implements CommandExecutor, Listener, TabC
                 if (slot == 22 || target == null) { openDirectory(player, 0); return; }
                 switch (slot) {
                     case 10 -> {
-                        if ("BadApple".equalsIgnoreCase(target.getName())) adminPortal.openPortal(player);
-                        else openConfigEditor(player, target, 0);
+                        if ("BadApple".equalsIgnoreCase(target.getName())) {
+                            MenuNavigation.navigate(player, "Plugin: BadApple", () -> openDetail(player, target), () -> adminPortal.openPortal(player));
+                        } else {
+                            openConfigEditor(player, target, 0);
+                        }
                     }
                     case 11 -> updateFromModrinth(player, target);
                     case 13 -> {

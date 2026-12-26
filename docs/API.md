@@ -74,7 +74,23 @@ Returns online players with `name`, `uuid`, `world`, `group`, `prefix`, `suffix`
 Returns all configured rank groups with `name`, `prefix`, `parent`, `weight`, `permissions`, `cosmetics`, `track`.
 
 ### `GET /v1/tracks`
-Returns progression tracks (`[{"name":"staff","groups":["Mod","Admin","Developer"]}]`).
+Returns progression tracks (`users`, `creators`, `builders`, `moderation`, `developers`).
+
+### `GET /v1/setup`
+Returns the instance's `/setup` state and Nodeyard webhook link status (the bearer `token` is never exposed).
+```json
+{
+  "setupCompleted": true,
+  "setupDismissed": false,
+  "serverName": "smp",
+  "serverMode": "smp",
+  "proxyType": "velocity",
+  "storageType": "postgres",
+  "nodeyardLinked": true,
+  "nodeyardInstanceId": "inst-200",
+  "nodeyardWebhookUrl": "https://nodeyard.krumpy.xyz/api/webhooks/badapple"
+}
+```
 
 ### `GET /v1/economy`
 Returns the top 15 coin balances (`{"top":[{"uuid":"...","name":"...","coins":500}]}`). Requires SQLite or PostgreSQL storage.
@@ -110,6 +126,18 @@ All successful `POST` calls return `{"success":true,"result":{...}}`.
 | `POST /v1/server/broadcast` | `{"message":"Event starting!","global":true}` | `global: true` relays across Postgres servers |
 | `POST /v1/server/settings` | `{"maintenance":false,"crossServerChat":true,"chatMuted":false,"chatSlowmodeSeconds":5}` | Any subset of the 4 fields; syncs to Postgres |
 | `POST /v1/pregeneration` | `{"action":"pause\|resume\|cancel"}` | Controls active chunk pre-gen task |
+| `POST /v1/nodeyard/link` | `{"webhookUrl":"https://...","token":"...","instanceId":"inst-200"}` | Links Nodeyard webhook to `/setup` (saves `nodeyard-link.yml`) |
+| `POST /v1/nodeyard/unlink` | `{}` | Removes Nodeyard webhook link |
+| `POST /v1/setup/apply` | `{"serverName":"smp","serverMode":"smp","proxyType":"velocity","markCompleted":true}` | Applies instance topology/profile and marks `/setup` complete |
+
+---
+
+## Nodeyard Webhook Integration (`/setup` Cloud Deployer)
+
+When linked via `POST /v1/nodeyard/link`, `/setup link <url> <token>`, or `plugins/BadApple/nodeyard-link.yml` (hot-reloaded automatically), BadApple sends authenticated `Authorization: Bearer <token>` requests to:
+- `GET <webhookUrl>/status` — Fetches license `quota` and owner's `servers` fleet list.
+- `POST <webhookUrl>/deploy` — Dispatches auto-connected Paper/Velocity server deployments.
+- `POST <webhookUrl>/attach-velocity` — Attaches the current server to an existing or newly deployed Velocity proxy.
 
 ### Example `curl`
 ```bash

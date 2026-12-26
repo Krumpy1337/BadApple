@@ -1,5 +1,7 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+
 import com.krumpy1337.badapple.Local.Storage.SqlStorage;
 import org.bukkit.BanList;
 import org.bukkit.Bukkit;
@@ -23,7 +25,7 @@ public final class UnbanCommand implements CommandExecutor, TabCompleter {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!sender.isOp() && !sender.hasPermission("badapple.punish")) {
+        if (!VanillaOpManager.isEffectiveOp(sender) && !sender.hasPermission("badapple.punish")) {
             sender.sendMessage("§cYou do not have permission to unban players.");
             return true;
         }

@@ -1,7 +1,10 @@
 package com.krumpy1337.badapple.Local.PreGeneration;
 
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
+import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.command.Command;
@@ -46,7 +49,7 @@ public final class ChunkMenuCommand implements CommandExecutor, Listener, TabCom
             sender.sendMessage("§cOnly players can use this command.");
             return true;
         }
-        if (!player.isOp() && !player.hasPermission("badapple.chunkpregeneration")) {
+        if (!VanillaOpManager.isEffectiveOp(player) && !player.hasPermission("badapple.chunkpregeneration")) {
             player.sendMessage("§cYou do not have permission to manage chunk pre-generation.");
             return true;
         }
@@ -60,6 +63,7 @@ public final class ChunkMenuCommand implements CommandExecutor, Listener, TabCom
             }
             return true;
         }
+        MenuNavigation.reset(player);
         openMenu(player);
         return true;
     }
@@ -100,6 +104,7 @@ public final class ChunkMenuCommand implements CommandExecutor, Listener, TabCom
                 keepLoaded ? "§6Keep Loaded: §aON" : "§9Keep Loaded: §cOFF",
                 List.of("§7Mode: §f" + (keepLoaded ? "Stay in memory" : "Unload after saving"), "§eClick to toggle.")));
 
+        MenuNavigation.placeBackButton(inventory, 18, player);
         inventory.setItem(21, GuiItemFactory.createItem(Material.TNT, "§cCancel Task",
                 Collections.singletonList("§7Stop and clear the current task.")));
         inventory.setItem(22, GuiItemFactory.createCloseButton());
@@ -166,6 +171,7 @@ public final class ChunkMenuCommand implements CommandExecutor, Listener, TabCom
         if (!(top.getHolder() instanceof ChunkMenuHolder)) return;
         event.setCancelled(true);
         if (event.getClickedInventory() != top) return;
+        if (MenuNavigation.handleBackClick(player, event.getCurrentItem())) return;
 
         int max = plugin.getConfig().getInt("pregeneration.max-radius", 2048);
         int current = manager.getRadius() > 0 ? manager.getRadius() : plugin.getConfig().getInt("pregeneration.default-radius", 8);

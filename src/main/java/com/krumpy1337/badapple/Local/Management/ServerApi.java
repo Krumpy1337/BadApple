@@ -63,6 +63,7 @@ public final class ServerApi {
     private final SqlStorage sqlStorage;
     private final File keyFile;
     private final SecureRandom random = new SecureRandom();
+    private volatile NodeyardWebhookClient nodeyardClient;
     private HttpServer server;
     private ExecutorService executor;
     private volatile byte[] keyHash;
@@ -83,6 +84,10 @@ public final class ServerApi {
         this.sqlStorage = sqlStorage;
         this.keyFile = new File(plugin.getDataFolder(), "api-key.yml");
         loadKey();
+    }
+
+    public void setNodeyardClient(NodeyardWebhookClient nodeyardClient) {
+        this.nodeyardClient = nodeyardClient;
     }
 
     public boolean isEnabled() {
@@ -207,6 +212,7 @@ public final class ServerApi {
                     case "/v1/pregeneration" -> sendJson(exchange, 200, runSync(this::pregenInfo));
                     case "/v1/punishments" -> sendJson(exchange, 200, runSync(this::punishmentInfo));
                     case "/v1/economy" -> sendJson(exchange, 200, economyInfo());
+                    case "/v1/setup" -> sendJson(exchange, 200, runSync(this::setupInfo));
                     default -> sendJson(exchange, 404, mapOf("error", "not_found"));
                 }
             } else if ("POST".equals(method)) {
@@ -386,6 +392,24 @@ public final class ServerApi {
             }
         }
         return mapOf("top", top);
+    }
+
+    private Map<String, Object> setupInfo() {
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("setupCompleted", nodeyardClient != null
+                ? nodeyardClient.isSetupCompleted()
+                : plugin.getConfig().getBoolean("setup.completed", false));
+        info.put("setupDismissed", nodeyardClient != null
+                ? nodeyardClient.isSetupDismissed()
+                : plugin.getConfig().getBoolean("setup.dismissed", false));
+        info.put("serverName", plugin.getConfig().getString("server.name", ""));
+        info.put("serverMode", plugin.getConfig().getString("server.mode", "smp"));
+        info.put("proxyType", plugin.isVelocityProxy() ? "velocity" : plugin.getConfig().getString("proxy.type", ""));
+        info.put("storageType", sqlStorage != null ? sqlStorage.getType() : plugin.getConfig().getString("storage.type", "sqlite"));
+        info.put("nodeyardLinked", nodeyardClient != null && nodeyardClient.isLinked());
+        info.put("nodeyardInstanceId", nodeyardClient != null ? nodeyardClient.getInstanceId() : "");
+        info.put("nodeyardWebhookUrl", nodeyardClient != null ? nodeyardClient.getWebhookUrl() : "");
+        return info;
     }
 
     private Object mutate(String path, JsonObject input) {
@@ -649,6 +673,59 @@ public final class ServerApi {
                 }
                 audit("pregeneration " + action);
                 yield pregenInfo();
+            }
+            case "/v1/nodeyard/link" -> {
+                if (nodeyardClient == null) throw new IllegalStateException("nodeyard_unavailable");
+                String webhookUrl = optionalString(input, "webhookUrl");
+                if (webhookUrl.isEmpty()) throw new IllegalArgumentException("invalid_webhookUrl");
+                JsonElement tokEl = input.get("token");
+                if (tokEl == null || !tokEl.isJsonPrimitive() || !tokEl.getAsJsonPrimitive().isString()) {
+                    throw new IllegalArgumentException("invalid_token");
+                }
+                String tok = tokEl.getAsString().trim();
+                if (tok.isEmpty() || tok.length() > 512) throw new IllegalArgumentException("invalid_token");
+                String instId = optionalString(input, "instanceId");
+                nodeyardClient.saveLink(webhookUrl, tok, instId);
+                nodeyardClient.fetchStatusAsync();
+                audit("linked Nodeyard webhook (" + nodeyardClient.getWebhookUrl() + ")");
+                yield mapOf("linked", true, "webhookUrl", nodeyardClient.getWebhookUrl(), "instanceId", nodeyardClient.getInstanceId());
+            }
+            case "/v1/nodeyard/unlink" -> {
+                if (nodeyardClient == null) throw new IllegalStateException("nodeyard_unavailable");
+                nodeyardClient.clearLink();
+                audit("unlinked Nodeyard webhook");
+                yield mapOf("linked", false);
+            }
+            case "/v1/setup/apply" -> {
+                String serverName = optionalString(input, "serverName");
+                String serverMode = optionalString(input, "serverMode").toLowerCase(Locale.ROOT);
+                String proxyType = optionalString(input, "proxyType").toLowerCase(Locale.ROOT);
+                boolean markCompleted = optionalBoolean(input, "markCompleted", false);
+                if (!serverName.isEmpty()) {
+                    plugin.getConfig().set("server.name", serverName);
+                }
+                if (!serverMode.isEmpty()) {
+                    if (!List.of("lobby", "smp", "creative", "minigame").contains(serverMode)) {
+                        throw new IllegalArgumentException("invalid_serverMode");
+                    }
+                    plugin.getConfig().set("server.mode", serverMode);
+                }
+                if (input.has("proxyType") && !input.get("proxyType").isJsonNull()) {
+                    if ("velocity".equals(proxyType)) {
+                        plugin.getConfig().set("proxy.type", "velocity");
+                        plugin.enableVelocityIntegration();
+                    } else if ("none".equals(proxyType) || proxyType.isEmpty()) {
+                        plugin.getConfig().set("proxy.type", "");
+                    } else {
+                        throw new IllegalArgumentException("invalid_proxyType");
+                    }
+                }
+                plugin.saveConfig();
+                if (markCompleted && nodeyardClient != null) {
+                    nodeyardClient.markCompleted("Nodeyard");
+                }
+                audit("applied setup configuration via API");
+                yield setupInfo();
             }
             default -> throw new IllegalArgumentException("not_found");
         };

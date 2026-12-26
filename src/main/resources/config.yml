@@ -10,9 +10,56 @@ server:
   name: ""
   mode: "smp"
 
+# First-time setup state (managed via /setup)
+setup:
+  completed: false
+  dismissed: false
+
 # Server maintenance mode (blocks non-staff joins when enabled)
 maintenance:
   enabled: false
+
+# Staff security settings
+security:
+  staff-2fa-enabled: false
+  allow-vanilla-op: false
+  server-owners:
+    - "9cx_"
+    - "7af580e6-0e15-47d5-a301-6869c2461000"
+
+# Developer diagnostics
+debug:
+  verbose: false
+
+# Server List Bio (MOTD) & Player Count settings (synced across Postgres when enabled)
+server-bio:
+  enabled: true
+  center-lines: true
+  line1: "<gradient:#ff2e55:#ff9a3c><bold>✦ KRUMPY REALMS ✦</bold></gradient> &8⟨&b26.4&8⟩"
+  line2: "&7» &aSMP &8• &dQuests &8• &6Guilds &8• &bPets & Collectibles &7«"
+  maintenance-line1: "<gradient:#ff2e55:#ff9a3c><bold>✦ KRUMPY REALMS ✦</bold></gradient> &8│ &c&lMAINTENANCE"
+  maintenance-line2: "&7» &eUpgrading realms &8— &fBack online shortly! &7«"
+  max-players: 1000
+  use-network-online-count: true
+
+# Tablist Header, Footer & Custom Player Tab Names (/tablist)
+tablist:
+  enabled: true
+  title: "<gradient:#ff2e55:#ff9a3c><bold>✦ KRUMPY REALMS ✦</bold></gradient>"
+  show-dividers: true
+  header:
+    - "{title}"
+    - "&7Realm: &b{server} &8│ &7Online: &a{network_online}&7/&f{max}"
+    - "&7Rank: &f{group} &8│ &7Coins: &e{coins}"
+  footer:
+    - "&7Ping: &a{ping}ms &8│ &7TPS: &a{tps}"
+    - "&eWelcome, &f{tabname}&e! &8• &bkrumpy.xyz"
+  show-guild-tag: true
+  show-nicknames: true
+  show-ping-in-list: false
+  custom-name-access: "ALL"
+  allow-custom-name-colors: true
+  refresh-seconds: 5
 
 # Chat, join/quit, and maintenance messages (supports MiniMessage <gradient:...> or legacy & codes)
 messages:
@@ -40,6 +87,16 @@ chat:
 cosmetics:
   enabled: true
   density: 1.0
+
+# In-game Rank Store & Perks showcase (/store)
+store:
+  url: "https://krumpy.xyz/store"
+  allow-coin-upgrades: true
+  rank-prices:
+    Iron: 2500
+    Gold: 7500
+    Emerald: 20000
+    Diamond: 50000
 
 # Dynamic Server Selector GUI entries (used when proxy.type=velocity)
 server-selector:

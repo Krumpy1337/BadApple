@@ -1,9 +1,12 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Global.ChatListener;
 import com.krumpy1337.badapple.Global.TextUtil;
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
+import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import com.krumpy1337.badapple.Local.Storage.SqlStorage;
 import net.kyori.adventure.text.Component;
@@ -63,7 +66,7 @@ public final class ChatMenuCommand implements CommandExecutor, Listener, TabComp
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!sender.isOp() && !sender.hasPermission("badapple.chat")
+        if (!VanillaOpManager.isEffectiveOp(sender) && !sender.hasPermission("badapple.chat")
                 && (!(sender instanceof Player p) || !groupManager.isAdminOrHigher(p))) {
             sender.sendMessage(Component.text("You do not have permission to manage chat.", NamedTextColor.RED));
             return true;
@@ -121,6 +124,7 @@ public final class ChatMenuCommand implements CommandExecutor, Listener, TabComp
             sender.sendMessage("§cConsole usage: /chatmenu <clear|mute|slow <seconds|off>>");
             return true;
         }
+        MenuNavigation.reset(player);
         openMenu(player);
         return true;
     }
@@ -268,9 +272,7 @@ public final class ChatMenuCommand implements CommandExecutor, Listener, TabComp
                 "§7colors, and join/quit templates.",
                 "§eClick to reset.")));
 
-        if (adminPortal != null && groupManager.isAdminOrHigher(player)) {
-            inv.setItem(48, GuiItemFactory.createBackButton("§7Return to Admin Portal."));
-        }
+        MenuNavigation.placeBackButton(inv, 48, player);
         inv.setItem(49, GuiItemFactory.createCloseButton());
 
         GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
@@ -319,6 +321,7 @@ public final class ChatMenuCommand implements CommandExecutor, Listener, TabComp
 
         ItemStack clicked = event.getCurrentItem();
         if (clicked == null || clicked.getType() == Material.AIR) return;
+        if (MenuNavigation.handleBackClick(player, clicked)) return;
 
         int slot = event.getSlot();
         if ("WORDS".equals(holder.mode)) {

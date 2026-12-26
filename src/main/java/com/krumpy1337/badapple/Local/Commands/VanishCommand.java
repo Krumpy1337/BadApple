@@ -1,5 +1,7 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Local.Permissions.VanishManager;
 import org.bukkit.command.Command;
@@ -23,7 +25,7 @@ public class VanishCommand implements CommandExecutor, TabCompleter {
         }
 
         Player player = (Player) sender;
-        if (!player.isOp() && !player.hasPermission("badapple.vanish")) {
+        if (!VanillaOpManager.isEffectiveOp(player) && !player.hasPermission("badapple.vanish")) {
             player.sendMessage("§cYou do not have permission to vanish.");
             return true;
         }
