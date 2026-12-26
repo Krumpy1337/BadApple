@@ -7,6 +7,7 @@ import com.google.gson.JsonParser;
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
 import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
+import com.krumpy1337.badapple.Local.Management.BadAppleUpdater;
 import com.krumpy1337.badapple.Local.Permissions.GroupConfig;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import org.bukkit.Bukkit;
@@ -70,6 +71,11 @@ public final class PluginsMenuCommand implements CommandExecutor, Listener, TabC
     private final AdminPortalCommand adminPortal;
     private final NamespacedKey valueKey;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    private BadAppleUpdater updater;
+
+    public void setUpdater(BadAppleUpdater updater) {
+        this.updater = updater;
+    }
 
     public PluginsMenuCommand(BadApple plugin, GroupManager groupManager, AdminPortalCommand adminPortal) {
         this.plugin = plugin;
@@ -340,6 +346,18 @@ public final class PluginsMenuCommand implements CommandExecutor, Listener, TabC
                     Collections.singletonList(enabled ? "§cDisable " + target.getName() : "§aEnable " + target.getName())));
             inv.setItem(16, GuiItemFactory.createItem(Material.TNT, "§4Delete Plugin JAR",
                     List.of("§cDisable and permanently delete", "§cthe plugin JAR from plugins/.")));
+        } else if (updater != null) {
+            var info = updater.getCachedInfo();
+            List<String> upLore = new ArrayList<>();
+            if (info != null && info.updateAvailable()) {
+                upLore.add("§aNew version available: §fv" + info.latestVersion());
+                upLore.add("§7Source: §b" + info.source());
+            } else {
+                upLore.add("§7Current: §fv" + target.getPluginMeta().getVersion());
+            }
+            upLore.add("§eLeft-click: Check & stage on this server");
+            upLore.add("§bRight-click: Stage across entire network");
+            inv.setItem(15, GuiItemFactory.createGlowingItem(Material.NETHER_STAR, "§a1-Click Update BadApple", upLore));
         }
 
         inv.setItem(22, GuiItemFactory.createBackButton("§7Return to plugins list."));
@@ -497,7 +515,15 @@ public final class PluginsMenuCommand implements CommandExecutor, Listener, TabC
                         openDetail(player, target);
                     }
                     case 15 -> {
-                        if ("BadApple".equalsIgnoreCase(target.getName())) return;
+                        if ("BadApple".equalsIgnoreCase(target.getName())) {
+                            if (updater != null) {
+                                player.closeInventory();
+                                player.sendMessage("§b[Updater] §7Checking Modrinth & GitHub Releases...");
+                                if (event.getClick().isRightClick()) updater.stageUpdateAcrossNetwork(player);
+                                else updater.stageUpdateAsync(player);
+                            }
+                            return;
+                        }
                         if (target.isEnabled()) {
                             Bukkit.getPluginManager().disablePlugin(target);
                             player.sendMessage("§cDisabled §f" + target.getName() + "§c.");

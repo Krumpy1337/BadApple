@@ -8,6 +8,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import java.io.File;
 import java.lang.reflect.Type;
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -21,6 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -40,6 +42,9 @@ public final class SqlStorage {
     private ExecutorService writeExecutor;
     private volatile boolean available = false;
     private volatile long lastChatPrune = 0L;
+    private volatile BiConsumer<String, String> notifyListener;
+    private volatile boolean notifyRunning = false;
+    private Thread notifyThread;
 
     public record StoredGroup(String name, String prefix, String inherits, int weight,
                               List<String> permissions, List<String> cosmetics) {}
@@ -84,6 +89,24 @@ public final class SqlStorage {
     public record PartyMemberRecord(UUID memberUuid, String memberName, UUID leaderUuid, long joinedAt) {}
 
     public record PartyInviteRecord(UUID targetUuid, UUID leaderUuid, String leaderName, long expiresAt) {}
+
+    public record KnownPlayerRecord(UUID uuid, String name, String group, boolean muted, long muteExpiresAt,
+                                    int coins, boolean online, String serverName, long updatedAt) {}
+
+    public record TicketRecord(long id, String kind, String reporterUuid, String reporterName,
+                               String targetName, String serverName, String reason, String status,
+                               String claimedBy, String resolution, long createdAt, long updatedAt) {}
+
+    public record HomeRecord(UUID uuid, String homeName, String serverName, String worldName,
+                             double x, double y, double z, float yaw, float pitch, String icon, long updatedAt) {}
+
+    public record WarpRecord(String warpName, String serverName, String worldName,
+                             double x, double y, double z, float yaw, float pitch,
+                             String icon, String permission, String description, String createdBy, long updatedAt) {}
+
+    public record AuctionRecord(long id, UUID sellerUuid, String sellerName, String itemYaml, String itemName,
+                                int price, String status, String buyerUuid, String buyerName,
+                                boolean sellerClaimed, boolean itemClaimed, long expiresAt, long createdAt) {}
 
     public record PoolStats(String type, int active, int idle, int total, int waiting) {}
 
@@ -215,9 +238,14 @@ public final class SqlStorage {
                 st.executeUpdate("""
                     CREATE TABLE IF NOT EXISTS badapple_settings (
                         setting_key VARCHAR(64) PRIMARY KEY,
-                        setting_value VARCHAR(255) NOT NULL DEFAULT '',
+                        setting_value TEXT NOT NULL DEFAULT '',
                         updated_at BIGINT NOT NULL DEFAULT 0
                     )""");
+                if ("postgres".equals(type)) {
+                    try {
+                        st.executeUpdate("ALTER TABLE badapple_settings ALTER COLUMN setting_value TYPE TEXT");
+                    } catch (SQLException ignored) { }
+                }
                 if ("postgres".equals(type)) {
                     st.executeUpdate("""
                         CREATE TABLE IF NOT EXISTS badapple_chat (
@@ -352,6 +380,104 @@ public final class SqlStorage {
                         expires_at BIGINT NOT NULL DEFAULT 0,
                         PRIMARY KEY (target_uuid, leader_uuid)
                     )""");
+                if ("postgres".equals(type)) {
+                    st.executeUpdate("""
+                        CREATE TABLE IF NOT EXISTS badapple_tickets (
+                            id BIGSERIAL PRIMARY KEY,
+                            kind VARCHAR(16) NOT NULL DEFAULT 'REPORT',
+                            reporter_uuid VARCHAR(36) NOT NULL,
+                            reporter_name VARCHAR(32) NOT NULL,
+                            target_name VARCHAR(32) NOT NULL DEFAULT '',
+                            server_name VARCHAR(64) NOT NULL DEFAULT '',
+                            reason TEXT NOT NULL DEFAULT '',
+                            status VARCHAR(16) NOT NULL DEFAULT 'OPEN',
+                            claimed_by VARCHAR(32) NOT NULL DEFAULT '',
+                            resolution TEXT NOT NULL DEFAULT '',
+                            created_at BIGINT NOT NULL DEFAULT 0,
+                            updated_at BIGINT NOT NULL DEFAULT 0
+                        )""");
+                    st.executeUpdate("""
+                        CREATE TABLE IF NOT EXISTS badapple_auctions (
+                            id BIGSERIAL PRIMARY KEY,
+                            seller_uuid VARCHAR(36) NOT NULL,
+                            seller_name VARCHAR(32) NOT NULL,
+                            item_yaml TEXT NOT NULL,
+                            item_name VARCHAR(128) NOT NULL DEFAULT '',
+                            price INT NOT NULL,
+                            status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+                            buyer_uuid VARCHAR(36) NOT NULL DEFAULT '',
+                            buyer_name VARCHAR(32) NOT NULL DEFAULT '',
+                            seller_claimed BOOLEAN NOT NULL DEFAULT FALSE,
+                            item_claimed BOOLEAN NOT NULL DEFAULT FALSE,
+                            expires_at BIGINT NOT NULL DEFAULT 0,
+                            created_at BIGINT NOT NULL DEFAULT 0
+                        )""");
+                } else {
+                    st.executeUpdate("""
+                        CREATE TABLE IF NOT EXISTS badapple_tickets (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            kind VARCHAR(16) NOT NULL DEFAULT 'REPORT',
+                            reporter_uuid VARCHAR(36) NOT NULL,
+                            reporter_name VARCHAR(32) NOT NULL,
+                            target_name VARCHAR(32) NOT NULL DEFAULT '',
+                            server_name VARCHAR(64) NOT NULL DEFAULT '',
+                            reason TEXT NOT NULL DEFAULT '',
+                            status VARCHAR(16) NOT NULL DEFAULT 'OPEN',
+                            claimed_by VARCHAR(32) NOT NULL DEFAULT '',
+                            resolution TEXT NOT NULL DEFAULT '',
+                            created_at BIGINT NOT NULL DEFAULT 0,
+                            updated_at BIGINT NOT NULL DEFAULT 0
+                        )""");
+                    st.executeUpdate("""
+                        CREATE TABLE IF NOT EXISTS badapple_auctions (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            seller_uuid VARCHAR(36) NOT NULL,
+                            seller_name VARCHAR(32) NOT NULL,
+                            item_yaml TEXT NOT NULL,
+                            item_name VARCHAR(128) NOT NULL DEFAULT '',
+                            price INT NOT NULL,
+                            status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+                            buyer_uuid VARCHAR(36) NOT NULL DEFAULT '',
+                            buyer_name VARCHAR(32) NOT NULL DEFAULT '',
+                            seller_claimed BOOLEAN NOT NULL DEFAULT FALSE,
+                            item_claimed BOOLEAN NOT NULL DEFAULT FALSE,
+                            expires_at BIGINT NOT NULL DEFAULT 0,
+                            created_at BIGINT NOT NULL DEFAULT 0
+                        )""");
+                }
+                st.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS badapple_homes (
+                        uuid VARCHAR(36) NOT NULL,
+                        home_name VARCHAR(48) NOT NULL,
+                        server_name VARCHAR(64) NOT NULL DEFAULT '',
+                        world_name VARCHAR(64) NOT NULL,
+                        x DOUBLE PRECISION NOT NULL,
+                        y DOUBLE PRECISION NOT NULL,
+                        z DOUBLE PRECISION NOT NULL,
+                        yaw REAL NOT NULL DEFAULT 0,
+                        pitch REAL NOT NULL DEFAULT 0,
+                        icon VARCHAR(48) NOT NULL DEFAULT 'RED_BED',
+                        updated_at BIGINT NOT NULL DEFAULT 0,
+                        PRIMARY KEY (uuid, home_name)
+                    )""");
+                st.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS badapple_warps (
+                        warp_name VARCHAR(48) PRIMARY KEY,
+                        server_name VARCHAR(64) NOT NULL DEFAULT '',
+                        world_name VARCHAR(64) NOT NULL,
+                        x DOUBLE PRECISION NOT NULL,
+                        y DOUBLE PRECISION NOT NULL,
+                        z DOUBLE PRECISION NOT NULL,
+                        yaw REAL NOT NULL DEFAULT 0,
+                        pitch REAL NOT NULL DEFAULT 0,
+                        icon VARCHAR(48) NOT NULL DEFAULT 'ENDER_PEARL',
+                        permission VARCHAR(128) NOT NULL DEFAULT '',
+                        description VARCHAR(255) NOT NULL DEFAULT '',
+                        created_by VARCHAR(32) NOT NULL DEFAULT '',
+                        updated_at BIGINT NOT NULL DEFAULT 0
+                    )""");
+                st.executeUpdate("CREATE INDEX IF NOT EXISTS idx_badapple_tickets_status ON badapple_tickets(status, created_at)");
+                st.executeUpdate("CREATE INDEX IF NOT EXISTS idx_badapple_auctions_status ON badapple_auctions(status, expires_at)");
             }
 
             writeExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -360,6 +486,9 @@ public final class SqlStorage {
                 return t;
             });
             available = true;
+            if ("postgres".equals(type)) {
+                startNotifyListener();
+            }
             logger.info("Storage backend: " + type + " connected (HikariCP).");
             return true;
         } catch (Exception e) {
@@ -381,6 +510,7 @@ public final class SqlStorage {
 
     public void close() {
         available = false;
+        stopNotifyListener();
         if (writeExecutor != null) {
             writeExecutor.shutdown();
             try {
@@ -441,6 +571,7 @@ public final class SqlStorage {
                 ps.setString(5, GSON.toJson(group.permissions()));
                 ps.setString(6, GSON.toJson(group.cosmetics()));
                 ps.executeUpdate();
+                publishNotify(conn, "groups", group.name());
             } catch (SQLException e) {
                 logger.log(Level.WARNING, "Failed to save group " + group.name() + " to " + type, e);
             }
@@ -454,6 +585,7 @@ public final class SqlStorage {
                  PreparedStatement ps = conn.prepareStatement("DELETE FROM badapple_groups WHERE name = ?")) {
                 ps.setString(1, name);
                 ps.executeUpdate();
+                publishNotify(conn, "groups", name);
             } catch (SQLException e) {
                 logger.log(Level.WARNING, "Failed to delete group " + name + " from " + type, e);
             }
@@ -487,6 +619,7 @@ public final class SqlStorage {
                 ps.setString(1, name);
                 ps.setString(2, GSON.toJson(copy));
                 ps.executeUpdate();
+                publishNotify(conn, "groups", name);
             } catch (SQLException e) {
                 logger.log(Level.WARNING, "Failed to save track " + name + " to " + type, e);
             }
@@ -500,6 +633,7 @@ public final class SqlStorage {
                  PreparedStatement ps = conn.prepareStatement("DELETE FROM badapple_tracks WHERE LOWER(name) = LOWER(?)")) {
                 ps.setString(1, name.trim());
                 ps.executeUpdate();
+                publishNotify(conn, "groups", name);
             } catch (SQLException e) {
                 logger.log(Level.WARNING, "Failed to delete track " + name + " from " + type, e);
             }
@@ -561,6 +695,7 @@ public final class SqlStorage {
             ps.setString(11, player.preferencesJson() == null || player.preferencesJson().isBlank() ? "{}" : player.preferencesJson());
             ps.setLong(12, System.currentTimeMillis());
             ps.executeUpdate();
+            publishNotify(conn, "player", player.uuid().toString());
         } catch (SQLException e) {
             logger.log(Level.WARNING, "Failed to save player " + player.uuid() + " to " + type, e);
         }
@@ -582,6 +717,7 @@ public final class SqlStorage {
                 ps.setLong(6, expiresAt);
                 ps.setLong(7, System.currentTimeMillis());
                 ps.executeUpdate();
+                publishNotify(conn, "moderation", targetName == null ? "" : targetName);
             } catch (SQLException e) {
                 logger.log(Level.WARNING, "Failed to record punishment for " + targetName, e);
             }
@@ -596,6 +732,7 @@ public final class SqlStorage {
                 ps.setString(1, targetUuid.toString());
                 ps.setString(2, action.toUpperCase(Locale.ROOT));
                 ps.executeUpdate();
+                publishNotify(conn, "moderation", targetUuid.toString());
             } catch (SQLException e) {
                 logger.log(Level.WARNING, "Failed to expire punishments for " + targetUuid, e);
             }
@@ -702,6 +839,21 @@ public final class SqlStorage {
         }
     }
 
+    public Map<String, String> loadAllSettings() {
+        Map<String, String> result = new LinkedHashMap<>();
+        if (!available) return result;
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement("SELECT setting_key, setting_value FROM badapple_settings");
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                result.put(rs.getString("setting_key"), rs.getString("setting_value"));
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to load all settings", e);
+        }
+        return result;
+    }
+
     public void setSetting(String key, String value) {
         if (!available || key == null || key.isBlank()) return;
         String val = value == null ? "" : value;
@@ -716,6 +868,7 @@ public final class SqlStorage {
                 ps.setString(2, val);
                 ps.setLong(3, System.currentTimeMillis());
                 ps.executeUpdate();
+                publishNotify(conn, "settings", key);
             } catch (SQLException e) {
                 logger.log(Level.WARNING, "Failed to save setting " + key, e);
             }
@@ -760,6 +913,7 @@ public final class SqlStorage {
                 ps.setString(9, message);
                 ps.setLong(10, now);
                 ps.executeUpdate();
+                publishNotify(conn, "chat", channel == null || channel.isBlank() ? "global" : channel);
 
                 if (now - lastChatPrune > 60_000L) {
                     lastChatPrune = now;
@@ -803,26 +957,33 @@ public final class SqlStorage {
     }
 
     public PunishmentRecord getActiveBan(UUID targetUuid) {
-        if (!available || targetUuid == null) return null;
+        return getActiveBan(targetUuid, "");
+    }
+
+    public PunishmentRecord getActiveBan(UUID targetUuid, String targetName) {
+        if (!available || (targetUuid == null && (targetName == null || targetName.isBlank()))) return null;
         String sql = """
             SELECT id, target_uuid, target_name, actor_name, action, reason, expires_at, created_at, active
             FROM badapple_punishments
-            WHERE target_uuid = ? AND action = 'BAN' AND active = TRUE
+            WHERE (target_uuid = ? OR LOWER(target_name) = LOWER(?)) AND action = 'BAN' AND active = TRUE
             ORDER BY created_at DESC
             LIMIT 1""";
         try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, targetUuid.toString());
+            ps.setString(1, targetUuid != null ? targetUuid.toString() : "");
+            ps.setString(2, targetName != null ? targetName.trim() : "");
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) return null;
                 PunishmentRecord rec = readPunishment(rs);
                 if (rec.expiresAt() > 0L && System.currentTimeMillis() > rec.expiresAt()) {
-                    expirePunishments(targetUuid, "BAN");
+                    try {
+                        expirePunishments(UUID.fromString(rec.targetUuid()), "BAN");
+                    } catch (IllegalArgumentException ignored) { }
                     return null;
                 }
                 return rec;
             }
         } catch (SQLException e) {
-            logger.log(Level.WARNING, "Failed to check active ban for " + targetUuid, e);
+            logger.log(Level.WARNING, "Failed to check active ban for " + targetName, e);
             return null;
         }
     }
@@ -832,7 +993,9 @@ public final class SqlStorage {
         String sql = "UPDATE badapple_punishments SET active = FALSE WHERE LOWER(target_name) = LOWER(?) AND action = 'BAN' AND active = TRUE";
         try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, targetName.trim());
-            return ps.executeUpdate();
+            int count = ps.executeUpdate();
+            if (count > 0) publishNotify(conn, "moderation", targetName.trim());
+            return count;
         } catch (SQLException e) {
             logger.log(Level.WARNING, "Failed to expire ban for " + targetName, e);
             return 0;
@@ -1003,13 +1166,31 @@ public final class SqlStorage {
                     payload_yaml = EXCLUDED.payload_yaml,
                     updated_at = EXCLUDED.updated_at""";
             try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
-                ps.setString(1, kind.trim().toLowerCase(Locale.ROOT));
+                String cleanKind = kind.trim().toLowerCase(Locale.ROOT);
+                ps.setString(1, cleanKind);
                 ps.setString(2, templateId.trim().toLowerCase(Locale.ROOT));
                 ps.setString(3, payloadYaml == null ? "" : payloadYaml);
                 ps.setLong(4, System.currentTimeMillis());
                 ps.executeUpdate();
+                publishNotify(conn, "template", cleanKind);
             } catch (SQLException e) {
                 logger.log(Level.WARNING, "Failed to save shared template", e);
+            }
+        });
+    }
+
+    public void deleteSharedTemplate(String kind, String templateId) {
+        if (!available || kind == null || templateId == null || writeExecutor == null) return;
+        writeExecutor.execute(() -> {
+            try (Connection conn = dataSource.getConnection();
+                 PreparedStatement ps = conn.prepareStatement("DELETE FROM badapple_templates WHERE kind = ? AND template_id = ?")) {
+                String cleanKind = kind.trim().toLowerCase(Locale.ROOT);
+                ps.setString(1, cleanKind);
+                ps.setString(2, templateId.trim().toLowerCase(Locale.ROOT));
+                ps.executeUpdate();
+                publishNotify(conn, "template", cleanKind);
+            } catch (SQLException e) {
+                logger.log(Level.WARNING, "Failed to delete shared template", e);
             }
         });
     }
@@ -1676,6 +1857,501 @@ public final class SqlStorage {
             ps.setString(2, leaderUuid.toString());
             ps.executeUpdate();
         } catch (SQLException ignored) { }
+    }
+
+    // --- PostgreSQL LISTEN / NOTIFY Real-Time Event Bus ---
+
+    public void setNotifyListener(BiConsumer<String, String> listener) {
+        this.notifyListener = listener;
+    }
+
+    private void publishNotify(Connection conn, String eventType, String payload) {
+        if (!"postgres".equals(type) || conn == null || eventType == null) return;
+        String msg = eventType + ":" + (payload == null ? "" : payload);
+        if (msg.length() > 7500) msg = msg.substring(0, 7500);
+        try (PreparedStatement ps = conn.prepareStatement("SELECT pg_notify('badapple_events', ?)")) {
+            ps.setString(1, msg);
+            ps.execute();
+        } catch (SQLException ignored) { }
+    }
+
+    private void startNotifyListener() {
+        if (notifyRunning || jdbcUrl == null || !"postgres".equals(type)) return;
+        notifyRunning = true;
+        notifyThread = new Thread(() -> {
+            long backoffMs = 1000L;
+            while (notifyRunning && available) {
+                try (Connection conn = DriverManager.getConnection(jdbcUrl, username, password);
+                     Statement st = conn.createStatement()) {
+                    st.execute("LISTEN badapple_events");
+                    backoffMs = 1000L;
+                    org.postgresql.PGConnection pgConn = conn.unwrap(org.postgresql.PGConnection.class);
+                    while (notifyRunning && available && !conn.isClosed()) {
+                        org.postgresql.PGNotification[] notes = pgConn.getNotifications(1000);
+                        if (notes != null) {
+                            BiConsumer<String, String> listener = notifyListener;
+                            for (org.postgresql.PGNotification n : notes) {
+                                if (listener == null || n.getParameter() == null) continue;
+                                String raw = n.getParameter();
+                                int idx = raw.indexOf(':');
+                                String eventType = idx >= 0 ? raw.substring(0, idx) : raw;
+                                String payload = idx >= 0 ? raw.substring(idx + 1) : "";
+                                try {
+                                    listener.accept(eventType, payload);
+                                } catch (Throwable ignored) { }
+                            }
+                        }
+                    }
+                } catch (Throwable e) {
+                    if (!notifyRunning || !available) break;
+                    try {
+                        Thread.sleep(backoffMs);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                    backoffMs = Math.min(15_000L, backoffMs * 2L);
+                }
+            }
+        }, "BadApple-PG-Notify");
+        notifyThread.setDaemon(true);
+        notifyThread.start();
+    }
+
+    private void stopNotifyListener() {
+        notifyRunning = false;
+        if (notifyThread != null) {
+            notifyThread.interrupt();
+            notifyThread = null;
+        }
+    }
+
+    // --- Known / Cross-Server Player Lookup ---
+
+    public List<KnownPlayerRecord> listKnownPlayers(String searchQuery, int limit) {
+        List<KnownPlayerRecord> list = new ArrayList<>();
+        if (!available) return list;
+        String q = searchQuery == null ? "" : searchQuery.trim();
+        String sql = """
+            SELECT p.uuid, p.name, p.group_name, p.muted, p.mute_expires_at, p.coins, p.updated_at,
+                   COALESCE(pr.online, 0) AS is_online, COALESCE(pr.server_name, '') AS server_name,
+                   COALESCE(pr.updated_at, 0) AS presence_at
+            FROM badapple_players p
+            LEFT JOIN badapple_presence pr ON pr.uuid = p.uuid
+            WHERE LOWER(p.name) LIKE LOWER(?)
+            ORDER BY COALESCE(pr.online, 0) DESC, p.updated_at DESC
+            LIMIT ?""";
+        long now = System.currentTimeMillis();
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, "%" + q + "%");
+            ps.setInt(2, Math.max(1, Math.min(limit, 200)));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    try {
+                        boolean online = rs.getInt("is_online") == 1 && (now - rs.getLong("presence_at")) <= 90_000L;
+                        list.add(new KnownPlayerRecord(
+                                UUID.fromString(rs.getString("uuid")),
+                                rs.getString("name"),
+                                rs.getString("group_name"),
+                                rs.getBoolean("muted"),
+                                rs.getLong("mute_expires_at"),
+                                rs.getInt("coins"),
+                                online,
+                                rs.getString("server_name"),
+                                rs.getLong("updated_at")));
+                    } catch (IllegalArgumentException ignored) { }
+                }
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to list known players", e);
+        }
+        return list;
+    }
+
+    // --- Support Tickets & Player Reports ---
+
+    public long createTicket(String kind, UUID reporterUuid, String reporterName,
+                             String targetName, String serverName, String reason) {
+        if (!available || reporterUuid == null) return -1L;
+        long now = System.currentTimeMillis();
+        String sql = """
+            INSERT INTO badapple_tickets (kind, reporter_uuid, reporter_name, target_name, server_name, reason, status, claimed_by, resolution, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'OPEN', '', '', ?, ?)""";
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            ps.setString(1, kind == null ? "REPORT" : kind.toUpperCase(Locale.ROOT));
+            ps.setString(2, reporterUuid.toString());
+            ps.setString(3, reporterName == null ? "" : reporterName);
+            ps.setString(4, targetName == null ? "" : targetName);
+            ps.setString(5, serverName == null ? "" : serverName);
+            ps.setString(6, reason == null ? "" : reason);
+            ps.setLong(7, now);
+            ps.setLong(8, now);
+            ps.executeUpdate();
+            publishNotify(conn, "ticket", "created");
+            try (ResultSet keys = ps.getGeneratedKeys()) {
+                return keys.next() ? keys.getLong(1) : 1L;
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to create ticket", e);
+            return -1L;
+        }
+    }
+
+    public List<TicketRecord> loadTickets(boolean includeResolved, int limit) {
+        List<TicketRecord> list = new ArrayList<>();
+        if (!available) return list;
+        String sql = includeResolved
+                ? "SELECT id, kind, reporter_uuid, reporter_name, target_name, server_name, reason, status, claimed_by, resolution, created_at, updated_at FROM badapple_tickets ORDER BY created_at DESC LIMIT ?"
+                : "SELECT id, kind, reporter_uuid, reporter_name, target_name, server_name, reason, status, claimed_by, resolution, created_at, updated_at FROM badapple_tickets WHERE status <> 'RESOLVED' ORDER BY created_at DESC LIMIT ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, Math.max(1, Math.min(limit, 100)));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(new TicketRecord(
+                            rs.getLong("id"), rs.getString("kind"), rs.getString("reporter_uuid"),
+                            rs.getString("reporter_name"), rs.getString("target_name"), rs.getString("server_name"),
+                            rs.getString("reason"), rs.getString("status"), rs.getString("claimed_by"),
+                            rs.getString("resolution"), rs.getLong("created_at"), rs.getLong("updated_at")));
+                }
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to load tickets", e);
+        }
+        return list;
+    }
+
+    public TicketRecord getTicket(long id) {
+        if (!available || id <= 0L) return null;
+        String sql = "SELECT id, kind, reporter_uuid, reporter_name, target_name, server_name, reason, status, claimed_by, resolution, created_at, updated_at FROM badapple_tickets WHERE id = ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return new TicketRecord(
+                            rs.getLong("id"), rs.getString("kind"), rs.getString("reporter_uuid"),
+                            rs.getString("reporter_name"), rs.getString("target_name"), rs.getString("server_name"),
+                            rs.getString("reason"), rs.getString("status"), rs.getString("claimed_by"),
+                            rs.getString("resolution"), rs.getLong("created_at"), rs.getLong("updated_at"));
+                }
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to get ticket " + id, e);
+        }
+        return null;
+    }
+
+    public boolean updateTicket(long id, String status, String claimedBy, String resolution) {
+        if (!available || id <= 0L) return false;
+        String sql = "UPDATE badapple_tickets SET status = ?, claimed_by = ?, resolution = ?, updated_at = ? WHERE id = ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, status == null ? "OPEN" : status.toUpperCase(Locale.ROOT));
+            ps.setString(2, claimedBy == null ? "" : claimedBy);
+            ps.setString(3, resolution == null ? "" : resolution);
+            ps.setLong(4, System.currentTimeMillis());
+            ps.setLong(5, id);
+            boolean ok = ps.executeUpdate() > 0;
+            if (ok) publishNotify(conn, "ticket", String.valueOf(id));
+            return ok;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to update ticket " + id, e);
+            return false;
+        }
+    }
+
+    // --- Homes & Warps ---
+
+    public List<HomeRecord> loadHomes(UUID uuid) {
+        List<HomeRecord> list = new ArrayList<>();
+        if (!available || uuid == null) return list;
+        String sql = "SELECT uuid, home_name, server_name, world_name, x, y, z, yaw, pitch, icon, updated_at FROM badapple_homes WHERE uuid = ? ORDER BY home_name ASC";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, uuid.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(new HomeRecord(
+                            UUID.fromString(rs.getString("uuid")), rs.getString("home_name"),
+                            rs.getString("server_name"), rs.getString("world_name"),
+                            rs.getDouble("x"), rs.getDouble("y"), rs.getDouble("z"),
+                            rs.getFloat("yaw"), rs.getFloat("pitch"), rs.getString("icon"),
+                            rs.getLong("updated_at")));
+                }
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to load homes for " + uuid, e);
+        }
+        return list;
+    }
+
+    public boolean saveHome(HomeRecord home) {
+        if (!available || home == null || home.uuid() == null) return false;
+        String sql = """
+            INSERT INTO badapple_homes (uuid, home_name, server_name, world_name, x, y, z, yaw, pitch, icon, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (uuid, home_name) DO UPDATE SET
+                server_name = EXCLUDED.server_name, world_name = EXCLUDED.world_name,
+                x = EXCLUDED.x, y = EXCLUDED.y, z = EXCLUDED.z, yaw = EXCLUDED.yaw, pitch = EXCLUDED.pitch,
+                icon = EXCLUDED.icon, updated_at = EXCLUDED.updated_at""";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, home.uuid().toString());
+            ps.setString(2, home.homeName().toLowerCase(Locale.ROOT));
+            ps.setString(3, home.serverName());
+            ps.setString(4, home.worldName());
+            ps.setDouble(5, home.x());
+            ps.setDouble(6, home.y());
+            ps.setDouble(7, home.z());
+            ps.setFloat(8, home.yaw());
+            ps.setFloat(9, home.pitch());
+            ps.setString(10, home.icon() == null || home.icon().isBlank() ? "RED_BED" : home.icon());
+            ps.setLong(11, System.currentTimeMillis());
+            ps.executeUpdate();
+            return true;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to save home", e);
+            return false;
+        }
+    }
+
+    public boolean deleteHome(UUID uuid, String homeName) {
+        if (!available || uuid == null || homeName == null) return false;
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement("DELETE FROM badapple_homes WHERE uuid = ? AND LOWER(home_name) = LOWER(?)")) {
+            ps.setString(1, uuid.toString());
+            ps.setString(2, homeName.trim());
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to delete home", e);
+            return false;
+        }
+    }
+
+    public List<WarpRecord> loadWarps() {
+        List<WarpRecord> list = new ArrayList<>();
+        if (!available) return list;
+        String sql = "SELECT warp_name, server_name, world_name, x, y, z, yaw, pitch, icon, permission, description, created_by, updated_at FROM badapple_warps ORDER BY warp_name ASC";
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                list.add(new WarpRecord(
+                        rs.getString("warp_name"), rs.getString("server_name"), rs.getString("world_name"),
+                        rs.getDouble("x"), rs.getDouble("y"), rs.getDouble("z"),
+                        rs.getFloat("yaw"), rs.getFloat("pitch"), rs.getString("icon"),
+                        rs.getString("permission"), rs.getString("description"),
+                        rs.getString("created_by"), rs.getLong("updated_at")));
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to load warps", e);
+        }
+        return list;
+    }
+
+    public boolean saveWarp(WarpRecord warp) {
+        if (!available || warp == null || warp.warpName() == null) return false;
+        String sql = """
+            INSERT INTO badapple_warps (warp_name, server_name, world_name, x, y, z, yaw, pitch, icon, permission, description, created_by, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (warp_name) DO UPDATE SET
+                server_name = EXCLUDED.server_name, world_name = EXCLUDED.world_name,
+                x = EXCLUDED.x, y = EXCLUDED.y, z = EXCLUDED.z, yaw = EXCLUDED.yaw, pitch = EXCLUDED.pitch,
+                icon = EXCLUDED.icon, permission = EXCLUDED.permission, description = EXCLUDED.description,
+                created_by = EXCLUDED.created_by, updated_at = EXCLUDED.updated_at""";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, warp.warpName().toLowerCase(Locale.ROOT));
+            ps.setString(2, warp.serverName());
+            ps.setString(3, warp.worldName());
+            ps.setDouble(4, warp.x());
+            ps.setDouble(5, warp.y());
+            ps.setDouble(6, warp.z());
+            ps.setFloat(7, warp.yaw());
+            ps.setFloat(8, warp.pitch());
+            ps.setString(9, warp.icon() == null || warp.icon().isBlank() ? "ENDER_PEARL" : warp.icon());
+            ps.setString(10, warp.permission() == null ? "" : warp.permission());
+            ps.setString(11, warp.description() == null ? "" : warp.description());
+            ps.setString(12, warp.createdBy() == null ? "" : warp.createdBy());
+            ps.setLong(13, System.currentTimeMillis());
+            ps.executeUpdate();
+            publishNotify(conn, "warps", warp.warpName());
+            return true;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to save warp", e);
+            return false;
+        }
+    }
+
+    public boolean deleteWarp(String warpName) {
+        if (!available || warpName == null) return false;
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement("DELETE FROM badapple_warps WHERE LOWER(warp_name) = LOWER(?)")) {
+            ps.setString(1, warpName.trim());
+            boolean ok = ps.executeUpdate() > 0;
+            if (ok) publishNotify(conn, "warps", warpName.trim());
+            return ok;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to delete warp", e);
+            return false;
+        }
+    }
+
+    // --- Cross-Server Auction House (/ah) ---
+
+    public long createAuctionListing(UUID sellerUuid, String sellerName, String itemYaml,
+                                     String itemName, int price, long expiresAt) {
+        if (!available || sellerUuid == null || itemYaml == null || price <= 0) return -1L;
+        long now = System.currentTimeMillis();
+        String sql = """
+            INSERT INTO badapple_auctions (seller_uuid, seller_name, item_yaml, item_name, price, status, buyer_uuid, buyer_name, seller_claimed, item_claimed, expires_at, created_at)
+            VALUES (?, ?, ?, ?, ?, 'ACTIVE', '', '', FALSE, FALSE, ?, ?)""";
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            ps.setString(1, sellerUuid.toString());
+            ps.setString(2, sellerName == null ? "" : sellerName);
+            ps.setString(3, itemYaml);
+            ps.setString(4, itemName == null ? "" : itemName);
+            ps.setInt(5, price);
+            ps.setLong(6, expiresAt);
+            ps.setLong(7, now);
+            ps.executeUpdate();
+            publishNotify(conn, "auction", "new");
+            try (ResultSet keys = ps.getGeneratedKeys()) {
+                return keys.next() ? keys.getLong(1) : 1L;
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to create auction listing", e);
+            return -1L;
+        }
+    }
+
+    public List<AuctionRecord> loadActiveAuctions(int limit) {
+        List<AuctionRecord> list = new ArrayList<>();
+        if (!available) return list;
+        long now = System.currentTimeMillis();
+        String sql = "SELECT id, seller_uuid, seller_name, item_yaml, item_name, price, status, buyer_uuid, buyer_name, seller_claimed, item_claimed, expires_at, created_at FROM badapple_auctions WHERE status = 'ACTIVE' AND expires_at > ? ORDER BY created_at DESC LIMIT ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, now);
+            ps.setInt(2, Math.max(1, Math.min(limit, 150)));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) list.add(readAuction(rs));
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to load active auctions", e);
+        }
+        return list;
+    }
+
+    public List<AuctionRecord> loadPlayerAuctions(UUID playerUuid) {
+        List<AuctionRecord> list = new ArrayList<>();
+        if (!available || playerUuid == null) return list;
+        String uid = playerUuid.toString();
+        String sql = """
+            SELECT id, seller_uuid, seller_name, item_yaml, item_name, price, status, buyer_uuid, buyer_name, seller_claimed, item_claimed, expires_at, created_at
+            FROM badapple_auctions
+            WHERE (seller_uuid = ? AND (status = 'ACTIVE' OR seller_claimed = FALSE))
+               OR (buyer_uuid = ? AND status = 'SOLD' AND item_claimed = FALSE)
+            ORDER BY created_at DESC LIMIT 100""";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, uid);
+            ps.setString(2, uid);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) list.add(readAuction(rs));
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to load player auctions", e);
+        }
+        return list;
+    }
+
+    public AuctionRecord getAuction(long id) {
+        if (!available || id <= 0L) return null;
+        String sql = "SELECT id, seller_uuid, seller_name, item_yaml, item_name, price, status, buyer_uuid, buyer_name, seller_claimed, item_claimed, expires_at, created_at FROM badapple_auctions WHERE id = ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? readAuction(rs) : null;
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to get auction " + id, e);
+            return null;
+        }
+    }
+
+    public boolean buyAuctionListing(long id, UUID buyerUuid, String buyerName, long now) {
+        if (!available || id <= 0L || buyerUuid == null) return false;
+        String sql = """
+            UPDATE badapple_auctions
+            SET status = 'SOLD', buyer_uuid = ?, buyer_name = ?
+            WHERE id = ? AND status = 'ACTIVE' AND expires_at > ? AND seller_uuid <> ?""";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, buyerUuid.toString());
+            ps.setString(2, buyerName == null ? "" : buyerName);
+            ps.setLong(3, id);
+            ps.setLong(4, now);
+            ps.setString(5, buyerUuid.toString());
+            boolean ok = ps.executeUpdate() == 1;
+            if (ok) publishNotify(conn, "auction", "sold:" + id);
+            return ok;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to buy auction listing " + id, e);
+            return false;
+        }
+    }
+
+    public boolean cancelAuctionListing(long id, UUID sellerUuid) {
+        if (!available || id <= 0L || sellerUuid == null) return false;
+        String sql = "UPDATE badapple_auctions SET status = 'CANCELLED' WHERE id = ? AND seller_uuid = ? AND status = 'ACTIVE'";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, id);
+            ps.setString(2, sellerUuid.toString());
+            boolean ok = ps.executeUpdate() == 1;
+            if (ok) publishNotify(conn, "auction", "cancelled:" + id);
+            return ok;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to cancel auction listing " + id, e);
+            return false;
+        }
+    }
+
+    public boolean markAuctionSellerClaimed(long id, UUID sellerUuid) {
+        if (!available || id <= 0L || sellerUuid == null) return false;
+        String sql = "UPDATE badapple_auctions SET seller_claimed = TRUE WHERE id = ? AND seller_uuid = ? AND seller_claimed = FALSE";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, id);
+            ps.setString(2, sellerUuid.toString());
+            return ps.executeUpdate() == 1;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to mark auction seller claimed " + id, e);
+            return false;
+        }
+    }
+
+    public boolean markAuctionItemClaimed(long id, UUID buyerUuid) {
+        if (!available || id <= 0L || buyerUuid == null) return false;
+        String sql = "UPDATE badapple_auctions SET item_claimed = TRUE WHERE id = ? AND buyer_uuid = ? AND status = 'SOLD' AND item_claimed = FALSE";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, id);
+            ps.setString(2, buyerUuid.toString());
+            return ps.executeUpdate() == 1;
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to mark auction item claimed " + id, e);
+            return false;
+        }
+    }
+
+    private AuctionRecord readAuction(ResultSet rs) throws SQLException {
+        return new AuctionRecord(
+                rs.getLong("id"),
+                UUID.fromString(rs.getString("seller_uuid")),
+                rs.getString("seller_name"),
+                rs.getString("item_yaml"),
+                rs.getString("item_name"),
+                rs.getInt("price"),
+                rs.getString("status"),
+                rs.getString("buyer_uuid"),
+                rs.getString("buyer_name"),
+                rs.getBoolean("seller_claimed"),
+                rs.getBoolean("item_claimed"),
+                rs.getLong("expires_at"),
+                rs.getLong("created_at"));
     }
 
     private List<String> fromJsonList(String json) {

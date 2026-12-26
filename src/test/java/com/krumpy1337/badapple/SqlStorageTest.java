@@ -1,5 +1,6 @@
 package com.krumpy1337.badapple;
 
+import com.krumpy1337.badapple.Local.Management.BadAppleUpdater;
 import com.krumpy1337.badapple.Local.Storage.SqlStorage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -10,6 +11,7 @@ import java.util.UUID;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -78,6 +80,33 @@ class SqlStorageTest {
         var punishments = storage.getPlayerPunishments(id, 10);
         assertEquals(2, punishments.size());
         assertTrue(punishments.stream().anyMatch(p -> "MUTE".equals(p.action())));
+
+        // v2.2.0 batched settings, tickets, homes, warps, and atomic auctions
+        assertTrue(storage.loadAllSettings().containsKey("cross_server_chat"));
+        long tId = storage.createTicket("REPORT", id, "9cx_", "griefer", "SMP", "Griefing spawn");
+        assertTrue(tId > 0L);
+        assertEquals(1, storage.loadTickets(false, 10).size());
+        assertTrue(storage.updateTicket(tId, "RESOLVED", "9cx_", "Handled"));
+        assertEquals(0, storage.loadTickets(false, 10).size());
+
+        assertTrue(storage.saveHome(new SqlStorage.HomeRecord(id, "base", "SMP", "world", 10, 64, -20, 0f, 0f, "RED_BED", 1L)));
+        assertEquals(1, storage.loadHomes(id).size());
+        assertTrue(storage.saveWarp(new SqlStorage.WarpRecord("spawn", "Lobby", "world", 0, 64, 0, 0f, 0f, "BEACON", "", "", "9cx_", 1L)));
+        assertEquals(1, storage.loadWarps().size());
+
+        UUID buyer = UUID.randomUUID();
+        long ahId = storage.createAuctionListing(id, "9cx_", "item: DIAMOND\n", "1x Diamond", 500, System.currentTimeMillis() + 60_000L);
+        assertTrue(ahId > 0L);
+        assertFalse(storage.buyAuctionListing(ahId, id, "9cx_", System.currentTimeMillis()));
+        assertTrue(storage.buyAuctionListing(ahId, buyer, "Buyer", System.currentTimeMillis()));
+        assertFalse(storage.buyAuctionListing(ahId, UUID.randomUUID(), "SecondBuyer", System.currentTimeMillis()));
+        assertTrue(storage.markAuctionItemClaimed(ahId, buyer));
+        assertTrue(storage.markAuctionSellerClaimed(ahId, id));
+
+        assertTrue(BadAppleUpdater.compareVersions("2.2.0", "2.1.0") > 0);
+        assertEquals(0, BadAppleUpdater.compareVersions("2.2.0", "2.2.0"));
+        assertTrue(BadAppleUpdater.compareVersions("2.1.0", "2.2.0") < 0);
+
         storage.close();
     }
 }

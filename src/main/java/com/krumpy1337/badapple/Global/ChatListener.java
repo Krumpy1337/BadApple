@@ -8,15 +8,18 @@ import com.krumpy1337.badapple.Local.Commands.GroupMenuCommand;
 import com.krumpy1337.badapple.Local.Commands.MyProfileCommand;
 import com.krumpy1337.badapple.Local.Commands.PluginsMenuCommand;
 import com.krumpy1337.badapple.Local.Commands.PrivateMessageCommand;
+import com.krumpy1337.badapple.Local.Commands.ReportTicketManager;
 import com.krumpy1337.badapple.Local.Commands.ServerBioCommand;
 import com.krumpy1337.badapple.Local.Commands.StaffChatCommand;
 import com.krumpy1337.badapple.Local.Commands.TablistMenuCommand;
+import com.krumpy1337.badapple.Local.Management.BadAppleUpdater;
 import com.krumpy1337.badapple.Local.Management.VerboseLogger;
 import com.krumpy1337.badapple.Local.NPC.NpcStudioCommand;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import com.krumpy1337.badapple.Local.Permissions.StaffTwoFactorManager;
 import com.krumpy1337.badapple.Local.Permissions.VanishManager;
 import com.krumpy1337.badapple.Local.PreGeneration.ChunkMenuCommand;
+import com.krumpy1337.badapple.Local.Social.AuctionHouseManager;
 import com.krumpy1337.badapple.Local.Social.FriendManager;
 import com.krumpy1337.badapple.Local.Social.GuildManager;
 import com.krumpy1337.badapple.Local.Social.PartyManager;
@@ -38,6 +41,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -51,6 +55,7 @@ public class ChatListener implements Listener {
     private final SqlStorage sqlStorage;
     private final GroupManager groupManager = new GroupManager();
     private final AtomicLong lastSeenChatId = new AtomicLong(0L);
+    private final AtomicBoolean pollScheduled = new AtomicBoolean(false);
     private final Map<UUID, Long> lastChatAt = new ConcurrentHashMap<>();
     private final Map<UUID, LastMessageRecord> lastMessages = new ConcurrentHashMap<>();
     private CollectiblesManager collectiblesManager;
@@ -58,6 +63,9 @@ public class ChatListener implements Listener {
     private FriendManager friendManager;
     private PartyManager partyManager;
     private GuildManager guildManager;
+    private ReportTicketManager reportTicketManager;
+    private BadAppleUpdater badAppleUpdater;
+    private AuctionHouseManager auctionHouseManager;
 
     public ChatListener(BadApple plugin, SqlStorage sqlStorage) {
         this.plugin = plugin;
@@ -71,6 +79,13 @@ public class ChatListener implements Listener {
         this.friendManager = friendManager;
         this.partyManager = partyManager;
         this.guildManager = guildManager;
+    }
+
+    public void setSystemHooks(ReportTicketManager reportTicketManager, BadAppleUpdater badAppleUpdater,
+                               AuctionHouseManager auctionHouseManager) {
+        this.reportTicketManager = reportTicketManager;
+        this.badAppleUpdater = badAppleUpdater;
+        this.auctionHouseManager = auctionHouseManager;
     }
 
     public boolean isCrossServerChatEnabled() {
@@ -98,43 +113,86 @@ public class ChatListener implements Listener {
         if (plugin == null || sqlStorage == null || !sqlStorage.isPostgres()) return;
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
             lastSeenChatId.set(sqlStorage.getLatestChatId());
-            Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, () -> {
-                String localServer = resolveDisplayServerName();
-                List<SqlStorage.ChatRecord> incoming = sqlStorage.fetchChatSince(lastSeenChatId.get(), localServer, 25);
-                for (SqlStorage.ChatRecord rec : incoming) {
-                    lastSeenChatId.accumulateAndGet(rec.id(), Math::max);
-                    String channel = rec.channel() == null ? "global" : rec.channel();
-                    switch (channel) {
-                        case "staff" -> StaffChatCommand.broadcastLocal(groupManager, rec.serverName(), rec.senderName(), rec.message());
-                        case "pm" -> {
-                            Player target = Bukkit.getPlayerExact(rec.targetName());
-                            if (target != null && groupManager.isPrivateMessagesEnabled(target)) {
-                                PrivateMessageCommand.deliverIncoming(target, rec.serverName(), rec.senderName(), rec.message());
-                            }
-                        }
-                        case "broadcast" -> Bukkit.getScheduler().runTask(plugin, () ->
-                                BroadcastCommand.displayBroadcastLocal(rec.message()));
-                        case "social" -> {
-                            if (friendManager != null) friendManager.handleSocialRelay(rec);
-                            if (partyManager != null) partyManager.handleSocialRelay(rec);
-                            if (guildManager != null) guildManager.handleSocialRelay(rec);
-                        }
-                        default -> {
-                            if (isCrossServerChatEnabled()) {
-                                broadcastFormatted(rec.serverName(), rec.senderName(), rec.senderName(),
-                                        rec.groupName(), rec.prefix(), rec.suffix(), rec.message(), true);
-                            }
-                        }
+            Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, this::pollIncomingBatch, 20L, 40L);
+        });
+    }
+
+    public void pollIncomingNow() {
+        if (plugin == null || sqlStorage == null || !sqlStorage.isPostgres()) return;
+        if (!pollScheduled.compareAndSet(false, true)) return;
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            try {
+                pollIncomingBatch();
+            } finally {
+                pollScheduled.set(false);
+            }
+        });
+    }
+
+    private void pollIncomingBatch() {
+        String localServer = resolveDisplayServerName();
+        List<SqlStorage.ChatRecord> incoming = sqlStorage.fetchChatSince(lastSeenChatId.get(), localServer, 25);
+        for (SqlStorage.ChatRecord rec : incoming) {
+            lastSeenChatId.accumulateAndGet(rec.id(), Math::max);
+            String channel = rec.channel() == null ? "global" : rec.channel();
+            switch (channel) {
+                case "staff" -> StaffChatCommand.broadcastLocal(groupManager, rec.serverName(), rec.senderName(), rec.message());
+                case "pm" -> {
+                    Player target = Bukkit.getPlayerExact(rec.targetName());
+                    if (target != null && groupManager.isPrivateMessagesEnabled(target)) {
+                        PrivateMessageCommand.deliverIncoming(target, rec.serverName(), rec.senderName(),
+                                rec.groupName(), rec.prefix(), rec.message());
                     }
                 }
-            }, 10L, 10L);
+                case "broadcast" -> Bukkit.getScheduler().runTask(plugin, () ->
+                        BroadcastCommand.displayBroadcastLocal(rec.message()));
+                case "moderation" -> handleModerationRelay(rec);
+                case "ticket" -> {
+                    if (reportTicketManager != null) reportTicketManager.handleRelay(rec);
+                }
+                case "system" -> {
+                    if ("UPDATE_BADAPPLE".equals(rec.message()) && badAppleUpdater != null) {
+                        badAppleUpdater.stageUpdateAsync(null);
+                    }
+                }
+                case "social" -> {
+                    if (friendManager != null) friendManager.handleSocialRelay(rec);
+                    if (partyManager != null) partyManager.handleSocialRelay(rec);
+                    if (guildManager != null) guildManager.handleSocialRelay(rec);
+                    if (auctionHouseManager != null) auctionHouseManager.handleRelay(rec);
+                }
+                default -> {
+                    if (isCrossServerChatEnabled()) {
+                        broadcastFormatted(rec.serverName(), rec.senderName(), rec.senderName(),
+                                rec.groupName(), rec.prefix(), rec.suffix(), rec.message(), true);
+                    }
+                }
+            }
+        }
+    }
+
+    private void handleModerationRelay(SqlStorage.ChatRecord rec) {
+        if (rec.targetName() == null || rec.targetName().isBlank() || rec.message() == null) return;
+        String[] parts = rec.message().split("\\|", 2);
+        String action = parts[0].toUpperCase(Locale.ROOT);
+        String detail = parts.length > 1 ? parts[1] : "";
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            Player target = Bukkit.getPlayerExact(rec.targetName());
+            if (target == null) return;
+            switch (action) {
+                case "KICK" -> target.kick(Component.text(detail.isEmpty() ? "Kicked by " + rec.senderName() : detail, NamedTextColor.RED));
+                case "BAN" -> target.kick(Component.text("Banned: " + (detail.isEmpty() ? "Banned by staff" : detail) + "\nBy: " + rec.senderName(), NamedTextColor.RED));
+                case "MUTE" -> target.sendMessage(Component.text("You have been muted by " + rec.senderName() + (detail.isEmpty() ? "" : ": " + detail), NamedTextColor.RED));
+                case "UNMUTE" -> target.sendMessage(Component.text("You have been unmuted by " + rec.senderName() + ".", NamedTextColor.GREEN));
+                default -> { }
+            }
         });
     }
 
     @EventHandler(ignoreCancelled = true)
     public void chat(AsyncPlayerChatEvent chatEvent) {
         Player player = chatEvent.getPlayer();
-        if (chatEvent.isCancelled() || StaffTwoFactorManager.isLocked(player)) {
+        if (chatEvent.isCancelled() || PendingInputRegistry.shouldSuppressChatOrDm(player)) {
             chatEvent.setCancelled(true);
             return;
         }

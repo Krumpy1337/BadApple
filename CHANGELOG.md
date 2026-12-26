@@ -2,6 +2,26 @@
 
 All notable changes to **BadApple** are documented in this file.
 
+## [2.2.0] - 2026-12-27
+
+### Added
+- **Real-Time PostgreSQL `LISTEN/NOTIFY` & Batched Settings:** Replaced multi-query 10s polling with a dedicated `BadApple-PG-Notify` listener (`badapple_events`) and single-query `loadAllSettings()` for `<50ms` cross-server sync of chat, moderation, tickets, warps, groups, templates, and HUD/MOTD/tablist settings.
+- **Cross-Server & Offline Moderation + `/report` / `/helpop` / `/tickets`:**
+  - `/punishmenu` and `/profile` now support **Local Online**, **Network Online**, and **Offline** players with instant cross-server `KICK`/`BAN`/`MUTE`/`UNMUTE` enforcement and Velocity Jump-to-Server.
+  - `/report <player> <reason>`, `/helpop <message>`, and `/tickets` 54-slot Staff Ticket Queue GUI (`badapple.tickets` for `Trainee+`).
+  - Unified cross-server `/msg` & `/r` with `PendingInputRegistry` 2FA/prompt collision guard, plus offline `/v1/players/promote` & `/v1/players/demote` in HTTP API v1.
+- **`/setup` Fleet Power Controls, Network `/compass` Sync & 1-Click Self-Updater:**
+  - Right-click any server card in `/setup` to **Start, Shutdown, Reboot, Force Stop, Run Remote Console Command, Sync to Network `/compass`, or Decommission** via Nodeyard webhooks.
+  - Network-wide `/compass` shortcut sync (`SharedTemplateRecord` `selector`) and 1-click **`BadAppleUpdater`** in `/plugins` (Modrinth + GitHub Releases, single-server or network-wide stage into `plugins/update/`).
+- **Standalone SMP Suite (Zero EssentialsX / WorldGuard Required):**
+  - Native SQL **`/home`, `/homes`, `/sethome`, `/delhome`** (rank-scaled limits), **`/warp`, `/warps`, `/setwarp`, `/delwarp`**, and **`/back`** with cross-server Velocity teleportation.
+  - All-player **`/tpa`, `/tpahere`, `/tpaccept`, `/tpdeny`** (`badapple.tpa`) with clickable `[✔ Accept]` / `[✖ Deny]` prompts.
+  - **`/regions` Spawn & Region Protection** + `GOLDEN_AXE` Region Selection Wand in `/worldsetup` (`build`, `pvp`, `mob-spawning`, `damage`, `hunger`, `explosions`, `interact`).
+- **HUD Studio, Timed Ranks/Boosters & Economy Retention:**
+  - **`/hud`** (`/scoreboard`, `/bossbar`) Scoreboard & BossBar Customizer with per-player toggle in Preferences and rank-team preservation.
+  - **Timed Ranks, Permissions & Coin Boosters:** `/group settemp`, `/group addtempperm`, and `1.5x` / `2.0x` Coin Boosters in `/store`.
+  - **`/daily`** 7-day login streak calendar, **`/playtime`** milestones, safe dual-confirm **`/trade <player>`**, and cross-server atomic SQL **`/ah`** Auction House.
+
 ## [2.1.0] - 2026-12-26
 
 ### Added

@@ -306,17 +306,33 @@ public final class QuestManager implements CommandExecutor, Listener, TabComplet
         QuestDefinition q = new QuestDefinition(clean);
         quests.put(clean, q);
         save();
+        syncTemplateToSql(q);
         return q;
     }
 
     public boolean deleteQuest(String id) {
         if (id == null) return false;
-        QuestDefinition removed = quests.remove(id.trim().toLowerCase(Locale.ROOT));
+        String clean = id.trim().toLowerCase(Locale.ROOT);
+        QuestDefinition removed = quests.remove(clean);
         if (removed != null) {
             save();
+            if (sqlStorage != null && sqlStorage.isEnabled()) {
+                sqlStorage.deleteSharedTemplate("quest", clean);
+            }
             return true;
         }
         return false;
+    }
+
+    public void reloadFromSql() {
+        if (sqlStorage == null || !sqlStorage.isEnabled()) return;
+        Map<String, String> remote = sqlStorage.loadSharedTemplates("quest");
+        for (var entry : remote.entrySet()) {
+            if (entry.getValue() == null || entry.getValue().isBlank()) continue;
+            YamlConfiguration y = YamlConfiguration.loadConfiguration(new StringReader(entry.getValue()));
+            QuestDefinition q = parseQuestSection(entry.getKey(), y);
+            quests.put(q.getId(), q);
+        }
     }
 
     private Map<String, PlayerQuestState> getPlayerMap(UUID uuid) {
@@ -600,6 +616,7 @@ public final class QuestManager implements CommandExecutor, Listener, TabComplet
 
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
+        progressCache.remove(event.getPlayer().getUniqueId());
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> getPlayerMap(event.getPlayer().getUniqueId()));
     }
 

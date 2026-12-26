@@ -80,10 +80,12 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
     private final NodeyardWebhookClient nodeyardClient;
     private final PlayerJoinListener playerJoinListener;
     private final NamespacedKey targetServerKey;
+    private final NamespacedKey instanceIdKey;
 
     private final Map<UUID, WizardDraft> wizardDrafts = new ConcurrentHashMap<>();
     private final Map<UUID, DeployDraft> deployDrafts = new ConcurrentHashMap<>();
     private final Map<UUID, ChatPrompt> chatPrompts = new ConcurrentHashMap<>();
+    private final Map<UUID, String> promptInstanceTarget = new ConcurrentHashMap<>();
     private final Set<UUID> deployInFlight = ConcurrentHashMap.newKeySet();
     private final AtomicInteger deployCounter = new AtomicInteger(1);
 
@@ -95,6 +97,11 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
         this.nodeyardClient = nodeyardClient;
         this.playerJoinListener = playerJoinListener;
         this.targetServerKey = new NamespacedKey(plugin, "setup_target_server");
+        this.instanceIdKey = new NamespacedKey(plugin, "setup_instance_id");
+    }
+
+    public boolean hasPendingInput(Player player) {
+        return player != null && chatPrompts.containsKey(player.getUniqueId());
     }
 
     public boolean isNodeyardLinked() {
@@ -367,14 +374,20 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
                 if (isHere) {
                     lore.add("§a✔ You are currently on this server.");
                 } else if (plugin.isVelocityProxy() && srv.isRunning() && !srv.isVelocity()) {
-                    lore.add("§eClick to connect via Velocity.");
+                    lore.add("§eLeft-click: Connect via Velocity");
                 }
+                lore.add("§bRight-click: Manage Server (Power / RCON / Delete)");
 
                 ItemStack item = isHere
                         ? GuiItemFactory.createGlowingItem(icon, "§a" + srv.name() + " §7(This Server)", lore)
                         : GuiItemFactory.createItem(icon, "§b" + srv.name(), lore);
                 if (!isHere && plugin.isVelocityProxy() && srv.isRunning() && !srv.isVelocity()) {
                     tagTargetServer(item, connectTarget);
+                }
+                ItemMeta im = item.getItemMeta();
+                if (im != null) {
+                    im.getPersistentDataContainer().set(instanceIdKey, PersistentDataType.STRING, srv.instanceId());
+                    item.setItemMeta(im);
                 }
                 inv.setItem(FLEET_SLOTS[idx++], item);
             }
@@ -720,14 +733,76 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
         int slot = event.getRawSlot();
 
         switch (holder.view) {
-            case "HUB" -> handleHubClick(player, slot, event.getCurrentItem());
+            case "HUB" -> handleHubClick(player, slot, event.getCurrentItem(), event.getClick().isRightClick());
             case "WIZARD" -> handleWizardClick(player, slot, event.getClick().isRightClick());
             case "DEPLOY" -> handleDeployClick(player, slot, event.getClick().isRightClick());
+            case "SERVER_DETAIL" -> handleServerDetailClick(player, slot, holder.targetId);
+            case "CONFIRM_DELETE" -> handleConfirmDeleteClick(player, slot, holder.targetId);
             default -> { }
         }
     }
 
-    private void handleHubClick(Player player, int slot, ItemStack clicked) {
+    private void openServerDetail(Player player, RemoteServerEntry srv) {
+        if (srv == null) {
+            openMainHub(player);
+            return;
+        }
+        Inventory inv = Bukkit.createInventory(new SetupHolder("SERVER_DETAIL", srv.instanceId()),
+                36, "§8Manage: " + srv.name());
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        String statusBadge = srv.isRunning() ? "§a● Running" : "§c● " + srv.status();
+        inv.setItem(4, GuiItemFactory.createItem(iconForServer(srv.software(), srv.profile()), "§b" + srv.name(), List.of(
+                "§7Instance ID: §8" + srv.instanceId(),
+                "§7Status: " + statusBadge + " §8(" + srv.bootstrapStatus() + ")",
+                "§7Software: §e" + srv.software() + " " + srv.version() + " §8(" + srv.profile() + ")",
+                "§7Resources: §f" + srv.vcpus() + " vCPU • " + srv.ramMb() + " MiB • " + srv.diskGb() + " GiB",
+                srv.linkedProxyName().isBlank() ? "§7Proxy: §8None" : "§7Proxy: §b" + srv.linkedProxyName() + " (" + srv.velocityAlias() + ")"
+        )));
+
+        String connectTarget = !srv.velocityAlias().isBlank() ? srv.velocityAlias() : srv.name();
+        if (plugin.isVelocityProxy() && srv.isRunning() && !srv.isVelocity()) {
+            inv.setItem(10, GuiItemFactory.createItem(Material.ENDER_PEARL, "§aQuick-Join Server",
+                    Collections.singletonList("§eConnect to §f" + connectTarget + " §evia Velocity.")));
+        }
+        inv.setItem(11, GuiItemFactory.createItem(Material.LIME_WOOL, "§aStart Server",
+                Collections.singletonList("§eSend start power action via Nodeyard.")));
+        inv.setItem(12, GuiItemFactory.createItem(Material.YELLOW_WOOL, "§eGraceful Shutdown",
+                Collections.singletonList("§7Cleanly shut down this VM/server.")));
+        inv.setItem(13, GuiItemFactory.createItem(Material.ORANGE_WOOL, "§6Reboot Server",
+                Collections.singletonList("§eRestart this VM/server.")));
+        inv.setItem(14, GuiItemFactory.createItem(Material.RED_WOOL, "§cForce Stop",
+                Collections.singletonList("§cImmediate hard power off.")));
+        inv.setItem(15, GuiItemFactory.createItem(Material.COMMAND_BLOCK, "§bSend Console Command",
+                Collections.singletonList("§eRun an RCON/console command on this server.")));
+        if (!srv.isVelocity()) {
+            inv.setItem(16, GuiItemFactory.createItem(Material.COMPASS, "§bSync to Network /compass",
+                    Collections.singletonList("§eBroadcast this server shortcut to all lobbies.")));
+        }
+        inv.setItem(22, GuiItemFactory.createItem(Material.TNT, "§4Decommission / Delete Server",
+                List.of("§cPermanently deletes this Nodeyard VM", "§cand frees your license quota.")));
+
+        inv.setItem(30, GuiItemFactory.createBackButton("§7Return to Server Fleet."));
+        inv.setItem(31, GuiItemFactory.createCloseButton());
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
+    }
+
+    private void openConfirmDelete(Player player, RemoteServerEntry srv) {
+        Inventory inv = Bukkit.createInventory(new SetupHolder("CONFIRM_DELETE", srv.instanceId()),
+                27, "§cDelete " + srv.name() + "?");
+        GuiItemFactory.fillBorder(inv, Material.RED_STAINED_GLASS_PANE);
+        inv.setItem(11, GuiItemFactory.createItem(Material.RED_CONCRETE, "§c§lConfirm Decommission",
+                List.of("§cPermanently destroys §f" + srv.name(), "§cThis cannot be undone!")));
+        inv.setItem(13, GuiItemFactory.createItem(Material.PAPER, "§e" + srv.name(),
+                List.of("§7ID: §8" + srv.instanceId(), "§7Quota freed: §a" + srv.vcpus() + " vCPU, " + srv.ramMb() + " MiB")));
+        inv.setItem(15, GuiItemFactory.createItem(Material.GRAY_CONCRETE, "§7Cancel",
+                Collections.singletonList("§7Return to server controls.")));
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
+    }
+
+    private void handleHubClick(Player player, int slot, ItemStack clicked, boolean rightClick) {
         if (slot == 2) {
             MenuNavigation.navigate(player, "Setup Hub", () -> openMainHub(player), () -> openWizard(player));
             return;
@@ -759,11 +834,93 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
             return;
         }
         if (clicked != null && clicked.hasItemMeta()) {
-            String target = clicked.getItemMeta().getPersistentDataContainer().get(targetServerKey, PersistentDataType.STRING);
+            var pdc = clicked.getItemMeta().getPersistentDataContainer();
+            String instId = pdc.get(instanceIdKey, PersistentDataType.STRING);
+            String target = pdc.get(targetServerKey, PersistentDataType.STRING);
+            if (instId != null && !instId.isBlank() && (rightClick || target == null || target.isBlank())) {
+                RemoteServerEntry srv = nodeyardClient.getCachedSnapshot().servers().stream()
+                        .filter(s -> instId.equals(s.instanceId())).findFirst().orElse(null);
+                if (srv != null) {
+                    openServerDetail(player, srv);
+                    return;
+                }
+            }
             if (target != null && !target.isBlank()) {
                 player.closeInventory();
                 connectToVelocityServer(player, target);
             }
+        }
+    }
+
+    private void handleServerDetailClick(Player player, int slot, String instanceId) {
+        RemoteServerEntry srv = nodeyardClient.getCachedSnapshot().servers().stream()
+                .filter(s -> instanceId.equals(s.instanceId())).findFirst().orElse(null);
+        if (slot == 30) { openMainHub(player); return; }
+        if (slot == 31) { player.closeInventory(); return; }
+        if (srv == null) { openMainHub(player); return; }
+
+        switch (slot) {
+            case 10 -> {
+                String connectTarget = !srv.velocityAlias().isBlank() ? srv.velocityAlias() : srv.name();
+                player.closeInventory();
+                connectToVelocityServer(player, connectTarget);
+            }
+            case 11, 12, 13, 14 -> {
+                String action = switch (slot) {
+                    case 11 -> "start";
+                    case 12 -> "shutdown";
+                    case 13 -> "reboot";
+                    default -> "stop";
+                };
+                player.closeInventory();
+                player.sendMessage("§eSending §f" + action + " §eto §b" + srv.name() + "§e...");
+                nodeyardClient.powerServerAsync(srv.instanceId(), action).thenAccept(res ->
+                        Bukkit.getScheduler().runTask(plugin, () -> {
+                            if (res.ok()) {
+                                player.sendMessage("§a✔ " + res.message());
+                                nodeyardClient.fetchStatusAsync();
+                            } else {
+                                player.sendMessage("§c✖ " + res.message());
+                            }
+                        }));
+            }
+            case 15 -> {
+                promptInstanceTarget.put(player.getUniqueId(), srv.instanceId());
+                chatPrompts.put(player.getUniqueId(), ChatPrompt.REMOTE_COMMAND);
+                player.closeInventory();
+                player.sendMessage("§eType the console command to run on §b" + srv.name() + " §e(or §ccancel§e):");
+            }
+            case 16 -> {
+                if (!srv.isVelocity()) {
+                    String alias = !srv.velocityAlias().isBlank() ? srv.velocityAlias() : srv.name();
+                    registerSelectorShortcut(alias, ServerProfile.fromString(srv.profile(), ServerProfile.SMP));
+                    player.sendMessage("§a✔ Synced §f" + alias + " §ato network /compass!");
+                }
+            }
+            case 22 -> openConfirmDelete(player, srv);
+            default -> { }
+        }
+    }
+
+    private void handleConfirmDeleteClick(Player player, int slot, String instanceId) {
+        RemoteServerEntry srv = nodeyardClient.getCachedSnapshot().servers().stream()
+                .filter(s -> instanceId.equals(s.instanceId())).findFirst().orElse(null);
+        if (slot == 15) {
+            openServerDetail(player, srv);
+            return;
+        }
+        if (slot == 11) {
+            player.closeInventory();
+            player.sendMessage("§cDecommissioning §f" + (srv != null ? srv.name() : instanceId) + "§c...");
+            nodeyardClient.deleteServerAsync(instanceId).thenAccept(res ->
+                    Bukkit.getScheduler().runTask(plugin, () -> {
+                        if (res.ok()) {
+                            player.sendMessage("§a✔ " + res.message());
+                            nodeyardClient.fetchStatusAsync();
+                        } else {
+                            player.sendMessage("§c✖ " + res.message());
+                        }
+                    }));
         }
     }
 
@@ -1022,13 +1179,24 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
 
     private void registerSelectorShortcut(String alias, ServerProfile profile) {
         String base = "server-selector.servers." + alias;
-        if (plugin.getConfig().contains(base)) return;
-        plugin.getConfig().set(base + ".server", alias);
-        plugin.getConfig().set(base + ".name", "&b" + alias);
-        plugin.getConfig().set(base + ".material", profile.icon().name());
-        plugin.getConfig().set(base + ".slot", 13);
-        plugin.getConfig().set(base + ".lore", List.of("&7" + profile.description(), "&eClick to join."));
-        plugin.saveConfig();
+        if (!plugin.getConfig().contains(base)) {
+            plugin.getConfig().set(base + ".server", alias);
+            plugin.getConfig().set(base + ".name", "&b" + alias);
+            plugin.getConfig().set(base + ".material", profile.icon().name());
+            plugin.getConfig().set(base + ".slot", 13);
+            plugin.getConfig().set(base + ".lore", List.of("&7" + profile.description(), "&eClick to join."));
+            plugin.saveConfig();
+        }
+        if (sqlStorage != null && sqlStorage.isEnabled()) {
+            YamlConfiguration y = new YamlConfiguration();
+            y.set("server", alias);
+            y.set("name", "&b" + alias);
+            y.set("material", profile.icon().name());
+            y.set("slot", 13);
+            y.set("lore", List.of("&7" + profile.description(), "&eClick to join."));
+            sqlStorage.saveSharedTemplate("selector", alias, y.saveToString());
+            ServerSelector.reloadSharedEntries(sqlStorage);
+        }
     }
 
     private void refreshFleetAndReopen(Player player, String targetView) {
@@ -1128,6 +1296,17 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
                     });
                 }
             }
+            case REMOTE_COMMAND -> {
+                String instId = promptInstanceTarget.remove(player.getUniqueId());
+                if (instId == null || instId.isBlank()) return;
+                player.sendMessage("§eRunning §f/" + raw + " §eon remote server...");
+                nodeyardClient.sendCommandRawAsync(instId, raw).thenAccept(out ->
+                        Bukkit.getScheduler().runTask(plugin, () -> {
+                            if (player.isOnline()) {
+                                player.sendMessage("§b[Remote Console] §f" + out);
+                            }
+                        }));
+            }
         }
     }
 
@@ -1135,6 +1314,7 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
     public void onQuit(PlayerQuitEvent event) {
         UUID uuid = event.getPlayer().getUniqueId();
         chatPrompts.remove(uuid);
+        promptInstanceTarget.remove(uuid);
         deployInFlight.remove(uuid);
     }
 
@@ -1197,7 +1377,7 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
     }
 
     private enum ChatPrompt {
-        WIZARD_SERVER_NAME, WIZARD_POSTGRES, DEPLOY_SERVER_NAME
+        WIZARD_SERVER_NAME, WIZARD_POSTGRES, DEPLOY_SERVER_NAME, REMOTE_COMMAND
     }
 
     private enum WizardProxyAction {
@@ -1252,7 +1432,12 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
 
     private static final class SetupHolder implements InventoryHolder {
         private final String view;
-        private SetupHolder(String view) { this.view = view; }
+        private final String targetId;
+        private SetupHolder(String view) { this(view, ""); }
+        private SetupHolder(String view, String targetId) {
+            this.view = view;
+            this.targetId = targetId == null ? "" : targetId;
+        }
         @Override
         public Inventory getInventory() { return null; }
     }

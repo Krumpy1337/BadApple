@@ -527,6 +527,19 @@ public class GroupMenuCommand implements CommandExecutor, Listener, TabCompleter
                             String track = groupManager.getTrackForGroup(groupManager.getGroup(target));
                             if (track.isEmpty()) player.sendMessage("§cPlayer's current group is not on a track.");
                             else { groupManager.promotePlayer(target, track); player.sendMessage("§aPromoted §f" + target.getName() + "§a."); }
+                        } else {
+                            var off = Bukkit.getOfflinePlayerIfCached(targetName);
+                            if (off != null) {
+                                String cur = groupManager.getGroupByUuid(off.getUniqueId(), targetName);
+                                String track = groupManager.getTrackForGroup(cur);
+                                if (track.isEmpty()) player.sendMessage("§cPlayer's current group is not on a track.");
+                                else {
+                                    String next = groupManager.promotePlayerByUuid(off.getUniqueId(), targetName, track);
+                                    player.sendMessage("§aPromoted §f" + targetName + " §ato §f" + next + "§a.");
+                                }
+                            } else {
+                                player.sendMessage("§cPlayer must be online or cached to promote.");
+                            }
                         }
                         openPlayerActionMenu(player, targetName);
                     }
@@ -535,6 +548,19 @@ public class GroupMenuCommand implements CommandExecutor, Listener, TabCompleter
                             String track = groupManager.getTrackForGroup(groupManager.getGroup(target));
                             if (track.isEmpty()) player.sendMessage("§cPlayer's current group is not on a track.");
                             else { groupManager.demotePlayer(target, track); player.sendMessage("§eDemoted §f" + target.getName() + "§e."); }
+                        } else {
+                            var off = Bukkit.getOfflinePlayerIfCached(targetName);
+                            if (off != null) {
+                                String cur = groupManager.getGroupByUuid(off.getUniqueId(), targetName);
+                                String track = groupManager.getTrackForGroup(cur);
+                                if (track.isEmpty()) player.sendMessage("§cPlayer's current group is not on a track.");
+                                else {
+                                    String prev = groupManager.demotePlayerByUuid(off.getUniqueId(), targetName, track);
+                                    player.sendMessage("§eDemoted §f" + targetName + " §eto §f" + prev + "§e.");
+                                }
+                            } else {
+                                player.sendMessage("§cPlayer must be online or cached to demote.");
+                            }
                         }
                         openPlayerActionMenu(player, targetName);
                     }
@@ -564,6 +590,14 @@ public class GroupMenuCommand implements CommandExecutor, Listener, TabCompleter
                         PermissionManager.applyGroupPermissions(target);
                         groupManager.TabManager();
                         player.sendMessage("§aSet §f" + target.getName() + "§a's group to §f" + val + "§a.");
+                    } else {
+                        var off = Bukkit.getOfflinePlayerIfCached(holder.target);
+                        if (off != null) {
+                            groupManager.setGroupByUuid(off.getUniqueId(), val, holder.target);
+                            player.sendMessage("§aSet offline player §f" + holder.target + "§a's group to §f" + val + "§a.");
+                        } else {
+                            player.sendMessage("§cCould not resolve offline UUID for " + holder.target + ".");
+                        }
                     }
                     openPlayerActionMenu(player, holder.target);
                 }

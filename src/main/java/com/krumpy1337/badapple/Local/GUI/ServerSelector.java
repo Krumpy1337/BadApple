@@ -4,10 +4,12 @@ import com.google.common.io.ByteArrayDataInput;
 import com.google.common.io.ByteStreams;
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Global.ColorUtil;
+import com.krumpy1337.badapple.Local.Storage.SqlStorage;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
@@ -18,19 +20,44 @@ import org.bukkit.plugin.messaging.PluginMessageListener;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
+import java.io.StringReader;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Config-driven & Velocity GetServers-aware Server Selector GUI.
+ * Config-driven & Velocity GetServers-aware Server Selector GUI with SQL shared shortcut sync.
  */
 public final class ServerSelector implements PluginMessageListener {
     private static final String KEY_NAME = "selector_server";
     private static final CopyOnWriteArrayList<String> DISCOVERED_SERVERS = new CopyOnWriteArrayList<>();
+    private static final Map<String, SharedEntry> SHARED_ENTRIES = new ConcurrentHashMap<>();
+
+    private record SharedEntry(String server, String name, Material material, int slot, List<String> lore) {}
+
+    public static void reloadSharedEntries(SqlStorage sqlStorage) {
+        if (sqlStorage == null || !sqlStorage.isEnabled()) return;
+        Map<String, String> templates = sqlStorage.loadSharedTemplates("selector");
+        Map<String, SharedEntry> loaded = new LinkedHashMap<>();
+        for (var e : templates.entrySet()) {
+            if (e.getValue() == null || e.getValue().isBlank()) continue;
+            YamlConfiguration y = YamlConfiguration.loadConfiguration(new StringReader(e.getValue()));
+            String server = y.getString("server", e.getKey());
+            String name = y.getString("name", "&b" + server);
+            Material mat = parseMaterial(y.getString("material", "COMPASS"), Material.COMPASS);
+            int slot = y.getInt("slot", 13);
+            List<String> lore = y.getStringList("lore");
+            loaded.put(server.toLowerCase(Locale.ROOT), new SharedEntry(server, name, mat, slot, lore));
+        }
+        SHARED_ENTRIES.clear();
+        SHARED_ENTRIES.putAll(loaded);
+    }
 
     public static NamespacedKey serverKey(BadApple plugin) {
         return new NamespacedKey(plugin, KEY_NAME);
@@ -111,7 +138,24 @@ public final class ServerSelector implements PluginMessageListener {
         }
 
         int[] autoSlots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25};
+        for (SharedEntry shared : SHARED_ENTRIES.values()) {
+            String keyLower = shared.server().toLowerCase(Locale.ROOT);
+            if (placed.contains(keyLower)) continue;
+            int targetSlot = shared.slot();
+            if (targetSlot < 0 || targetSlot >= size || inv.getItem(targetSlot) != null) {
+                targetSlot = -1;
+                for (int s : autoSlots) {
+                    if (s < size && inv.getItem(s) == null) { targetSlot = s; break; }
+                }
+            }
+            if (targetSlot >= 0) {
+                placeSharedEntry(inv, key, shared, targetSlot, currentServer);
+                placed.add(keyLower);
+            }
+        }
+
         for (String dyn : unplacedDynamic) {
+            if (placed.contains(dyn.toLowerCase(Locale.ROOT))) continue;
             for (int s : autoSlots) {
                 if (s < size && inv.getItem(s) == null) {
                     placeAutoEntry(inv, key, dyn, s, currentServer);
@@ -159,6 +203,23 @@ public final class ServerSelector implements PluginMessageListener {
         ItemMeta meta = item.getItemMeta();
         if (meta != null) {
             meta.getPersistentDataContainer().set(key, PersistentDataType.STRING, targetServer);
+            item.setItemMeta(meta);
+        }
+        inv.setItem(slot, item);
+    }
+
+    private static void placeSharedEntry(Inventory inv, NamespacedKey key, SharedEntry entry, int slot, String currentServer) {
+        boolean here = !currentServer.isEmpty() && currentServer.equalsIgnoreCase(entry.server());
+        String name = ColorUtil.FormatMessage(entry.name()) + (here ? " §a(Here)" : "");
+        List<String> lore = new ArrayList<>();
+        for (String line : entry.lore()) lore.add(ColorUtil.FormatMessage(line));
+        if (here) lore.add("§aYou are currently connected here.");
+        appendLiveStatusLore(lore, entry.server(), here);
+        ItemStack item = here ? GuiItemFactory.createGlowingItem(entry.material(), name, lore)
+                : GuiItemFactory.createItem(entry.material(), name, lore);
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.getPersistentDataContainer().set(key, PersistentDataType.STRING, entry.server());
             item.setItemMeta(meta);
         }
         inv.setItem(slot, item);

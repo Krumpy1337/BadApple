@@ -31,6 +31,7 @@ public final class PlayerPreferencesMenu implements Listener {
     private final BadApple plugin;
     private final GroupManager groupManager;
     private TablistMenuCommand tablistMenu;
+    private HudStudioCommand hudStudio;
     private NpcManager npcManager;
     private PetCompanionManager petManager;
 
@@ -41,6 +42,10 @@ public final class PlayerPreferencesMenu implements Listener {
 
     public void setTablistMenu(TablistMenuCommand tablistMenu) {
         this.tablistMenu = tablistMenu;
+    }
+
+    public void setHudStudio(HudStudioCommand hudStudio) {
+        this.hudStudio = hudStudio;
     }
 
     public void setEntityHooks(NpcManager npcManager, PetCompanionManager petManager) {
@@ -61,6 +66,11 @@ public final class PlayerPreferencesMenu implements Listener {
         inv.setItem(11, GuiItemFactory.createItem(cosmeticsHidden ? Material.BARRIER : Material.FIREWORK_ROCKET,
                 cosmeticsHidden ? "§dCosmetics: §cHidden" : "§dCosmetics: §aVisible",
                 List.of("§7Hide cosmetic particles for FPS.", "§eClick to toggle.")));
+
+        boolean hudOn = groupManager.isHudEnabled(player);
+        inv.setItem(12, GuiItemFactory.createItem(hudOn ? Material.MAP : Material.PAPER,
+                hudOn ? "§bScoreboard & BossBar: §aON" : "§bScoreboard & BossBar: §cOFF",
+                List.of("§7Toggle sidebar HUD & top BossBar.", "§eClick to toggle.")));
 
         boolean doubleJump = groupManager.isDoubleJumpEnabled(player);
         inv.setItem(13, GuiItemFactory.createItem(Material.FEATHER,
@@ -144,6 +154,13 @@ public final class PlayerPreferencesMenu implements Listener {
                 boolean next = !groupManager.isCosmeticsHidden(player);
                 groupManager.setCosmeticsHidden(player, next);
                 player.sendMessage(next ? "§eCosmetic particles hidden." : "§aCosmetic particles visible.");
+                openMenu(player);
+            }
+            case 12 -> {
+                boolean next = !groupManager.isHudEnabled(player);
+                groupManager.setHudEnabled(player, next);
+                if (hudStudio != null) hudStudio.refreshPlayerHud(player);
+                player.sendMessage("§7Scoreboard & BossBar HUD set to " + (next ? "§aON" : "§cOFF"));
                 openMenu(player);
             }
             case 13 -> {

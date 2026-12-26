@@ -152,3 +152,36 @@ pregeneration:
   chunks-per-tick: 2
   max-in-flight: 6
   min-tps: 17.5
+
+# Scoreboard & BossBar HUD Studio (/hud)
+hud:
+  scoreboard:
+    enabled: true
+    title: "<gradient:#ff2e55:#ff9a3c><bold>✦ KRUMPY REALMS ✦</bold></gradient>"
+    lines:
+      - "&8&m----------------"
+      - "&7Realm: &b{server}"
+      - "&7Rank: &f{group}"
+      - "&7Coins: &e{coins}"
+      - "&7Ping: &a{ping}ms"
+      - "&7Online: &f{network_online}"
+      - "&8&m----------------"
+      - "&ekrumpy.xyz"
+  bossbar:
+    enabled: true
+    text: "&c🍎 &fWelcome to &eKrumpy Realms &8│ &7Realm: &b{server} &8│ &7Coins: &e{coins}"
+    color: "RED"
+
+# Native SQL Homes rank limits
+homes:
+  rank-limits:
+    Copper: 1
+    Iron: 2
+    Gold: 4
+    Emerald: 7
+    Diamond: 10
+    Beta: 12
+    Champion: 12
+    Twitch: 12
+    YouTube: 15
+    Partner: 20

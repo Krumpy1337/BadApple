@@ -262,6 +262,56 @@ public class BadAppleCommand implements CommandExecutor, TabCompleter {
                 groupManager.TabManager();
                 sender.sendMessage("§aRemoved permission '" + removePermission + "' from group '" + args[1] + "'.");
                 return true;
+            case "settemp":
+                if (args.length < 4) {
+                    sender.sendMessage("§cUsage: /group settemp <player> <group> <duration: 15m|1h|1d|7d|30d>");
+                    return true;
+                }
+                if (!groupManager.groupExists(args[2])) {
+                    sender.sendMessage("§cGroup '" + args[2] + "' does not exist.");
+                    return true;
+                }
+                long durMs = parseDurationMs(args[3]);
+                if (durMs <= 0L) {
+                    sender.sendMessage("§cInvalid duration. Use e.g. 30m, 2h, 7d.");
+                    return true;
+                }
+                org.bukkit.entity.Player tempTarget = org.bukkit.Bukkit.getPlayerExact(args[1]);
+                java.util.UUID tempUuid = tempTarget != null ? tempTarget.getUniqueId() : null;
+                if (tempUuid == null) {
+                    var cached = org.bukkit.Bukkit.getOfflinePlayerIfCached(args[1]);
+                    if (cached != null) tempUuid = cached.getUniqueId();
+                }
+                if (tempUuid == null) {
+                    sender.sendMessage("§cPlayer '" + args[1] + "' not found.");
+                    return true;
+                }
+                groupManager.setTempGroup(tempUuid, args[1], args[2], durMs);
+                sender.sendMessage("§aGranted temporary group §f" + args[2] + " §ato §f" + args[1] + " §afor §e" + args[3] + "§a.");
+                return true;
+            case "addtempperm":
+                if (args.length < 4) {
+                    sender.sendMessage("§cUsage: /group addtempperm <player> <permission> <duration: 15m|1h|1d|7d>");
+                    return true;
+                }
+                long permDur = parseDurationMs(args[3]);
+                if (permDur <= 0L) {
+                    sender.sendMessage("§cInvalid duration. Use e.g. 30m, 2h, 7d.");
+                    return true;
+                }
+                org.bukkit.entity.Player pt = org.bukkit.Bukkit.getPlayerExact(args[1]);
+                java.util.UUID ptUuid = pt != null ? pt.getUniqueId() : null;
+                if (ptUuid == null) {
+                    var cached = org.bukkit.Bukkit.getOfflinePlayerIfCached(args[1]);
+                    if (cached != null) ptUuid = cached.getUniqueId();
+                }
+                if (ptUuid == null) {
+                    sender.sendMessage("§cPlayer '" + args[1] + "' not found.");
+                    return true;
+                }
+                groupManager.addTempPermission(ptUuid, args[1], args[2], permDur);
+                sender.sendMessage("§aGranted temporary permission §f" + args[2] + " §ato §f" + args[1] + " §afor §e" + args[3] + "§a.");
+                return true;
             case "list":
                 if (groupManager.getGroups().isEmpty()) {
                     sender.sendMessage("§cNo groups have been created yet.");
@@ -282,7 +332,7 @@ public class BadAppleCommand implements CommandExecutor, TabCompleter {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         List<String> suggestions = new ArrayList<>();
-        List<String> actions = Arrays.asList("create", "delete", "setprefix", "setweight", "setinherit", "addperm", "removeperm", "adduser", "removeuser", "track", "promote", "demote", "list");
+        List<String> actions = Arrays.asList("create", "delete", "setprefix", "setweight", "setinherit", "addperm", "removeperm", "adduser", "removeuser", "settemp", "addtempperm", "track", "promote", "demote", "list");
 
         if (args.length == 1) {
             for (String action : actions) {
@@ -302,5 +352,18 @@ public class BadAppleCommand implements CommandExecutor, TabCompleter {
         }
 
         return suggestions;
+    }
+
+    private static long parseDurationMs(String raw) {
+        if (raw == null || raw.isBlank()) return -1L;
+        String s = raw.trim().toLowerCase(Locale.ROOT);
+        try {
+            if (s.endsWith("m")) return Long.parseLong(s.substring(0, s.length() - 1)) * 60_000L;
+            if (s.endsWith("h")) return Long.parseLong(s.substring(0, s.length() - 1)) * 3_600_000L;
+            if (s.endsWith("d")) return Long.parseLong(s.substring(0, s.length() - 1)) * 86_400_000L;
+            return Long.parseLong(s) * 60_000L;
+        } catch (NumberFormatException e) {
+            return -1L;
+        }
     }
 }

@@ -58,9 +58,16 @@ public final class AdminPortalCommand implements CommandExecutor, Listener, TabC
     private ServerBioCommand serverBioMenu;
     private TablistMenuCommand tablistMenu;
     private SetupCommand setupCommand;
+    private HudStudioCommand hudStudio;
+    private ReportTicketManager ticketManager;
 
     public void setSetupCommand(SetupCommand setupCommand) {
         this.setupCommand = setupCommand;
+    }
+
+    public void setExtraMenus(HudStudioCommand hudStudio, ReportTicketManager ticketManager) {
+        this.hudStudio = hudStudio;
+        this.ticketManager = ticketManager;
     }
 
     public AdminPortalCommand(BadApple plugin, GroupManager groupManager, ServerApi serverApi, SqlStorage sqlStorage,
@@ -266,6 +273,14 @@ public final class AdminPortalCommand implements CommandExecutor, Listener, TabC
                             "§7View deployed servers, deploy new",
                             "§7realms & run the Setup Wizard.",
                             "§eClick to open /setup.")));
+        }
+        if (hudStudio != null) {
+            inv.setItem(43, GuiItemFactory.createItem(Material.FILLED_MAP, "§bHUD Studio (Scoreboard/BossBar)",
+                    List.of("§7Customize sidebar Scoreboard", "§7and top BossBar across realms.", "§eClick to open /hud.")));
+        }
+        if (ticketManager != null) {
+            inv.setItem(44, GuiItemFactory.createItem(Material.BELL, "§eStaff Ticket Queue (/tickets)",
+                    List.of("§7View player /report & /helpop", "§7tickets across all servers.", "§eClick to open /tickets.")));
         }
 
         MenuNavigation.placeBackButton(inv, 48, player);
@@ -525,6 +540,8 @@ public final class AdminPortalCommand implements CommandExecutor, Listener, TabC
             }
             case 41 -> { if (tablistMenu != null) MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> tablistMenu.openMenu(player)); }
             case 42 -> { if (setupCommand != null) MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> setupCommand.openMainHub(player)); }
+            case 43 -> { if (hudStudio != null) MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> hudStudio.openStudio(player)); }
+            case 44 -> { if (ticketManager != null) MenuNavigation.navigate(player, "Admin Portal", () -> openPortal(player), () -> ticketManager.openQueue(player, false, 0)); }
             case 49 -> player.closeInventory();
             default -> { }
         }

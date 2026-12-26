@@ -520,6 +520,67 @@ public final class NodeyardWebhookClient {
         return postWebhookAsync("/attach-velocity", GSON.toJson(body));
     }
 
+    public CompletableFuture<DeployResponse> powerServerAsync(String instanceId, String action) {
+        if (!isLinked()) {
+            return CompletableFuture.completedFuture(new DeployResponse(false, "Nodeyard webhook is not linked.", "", "", "", "unlinked"));
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("instanceId", instanceId == null ? "" : instanceId);
+        body.put("action", action == null ? "" : action);
+        return postWebhookAsync("/power", GSON.toJson(body));
+    }
+
+    public CompletableFuture<DeployResponse> sendCommandAsync(String instanceId, String command) {
+        if (!isLinked()) {
+            return CompletableFuture.completedFuture(new DeployResponse(false, "Nodeyard webhook is not linked.", "", "", "", "unlinked"));
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("instanceId", instanceId == null ? "" : instanceId);
+        body.put("command", command == null ? "" : command);
+        return postWebhookAsync("/command", GSON.toJson(body))
+                .thenApply(res -> new DeployResponse(res.ok(), res.status().isEmpty() ? res.message() : res.message(),
+                        res.instanceId(), res.proxyInstanceId(), res.velocityAlias(), res.status()));
+    }
+
+    public CompletableFuture<String> sendCommandRawAsync(String instanceId, String command) {
+        if (!isLinked()) return CompletableFuture.completedFuture("Nodeyard webhook is not linked.");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("instanceId", instanceId == null ? "" : instanceId);
+        body.put("command", command == null ? "" : command);
+        String url = getWebhookUrl() + "/command";
+        HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .timeout(REQUEST_TIMEOUT)
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + this.token)
+                .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(body), StandardCharsets.UTF_8))
+                .build();
+        return httpClient.sendAsync(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+                .thenApply(res -> {
+                    try {
+                        JsonObject obj = JsonParser.parseString(res.body()).getAsJsonObject();
+                        if (res.statusCode() >= 200 && res.statusCode() < 300 && (!obj.has("ok") || obj.get("ok").getAsBoolean())) {
+                            String out = getStr(obj, "output", "");
+                            return out.isBlank() ? "(Command executed with empty output)" : out;
+                        }
+                        return "ERR: " + getStr(obj, "error", "HTTP " + res.statusCode());
+                    } catch (Exception e) {
+                        return "ERR: HTTP " + res.statusCode();
+                    }
+                })
+                .exceptionally(ex -> "ERR: " + ex.getMessage());
+    }
+
+    public CompletableFuture<DeployResponse> deleteServerAsync(String instanceId) {
+        if (!isLinked()) {
+            return CompletableFuture.completedFuture(new DeployResponse(false, "Nodeyard webhook is not linked.", "", "", "", "unlinked"));
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("instanceId", instanceId == null ? "" : instanceId);
+        return postWebhookAsync("/delete", GSON.toJson(body));
+    }
+
     private CompletableFuture<DeployResponse> postWebhookAsync(String subPath, String jsonBody) {
         String url = getWebhookUrl() + subPath;
         String bearer = this.token;

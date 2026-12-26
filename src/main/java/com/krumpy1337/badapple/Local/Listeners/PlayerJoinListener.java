@@ -125,7 +125,7 @@ public class PlayerJoinListener implements Listener {
     public void onAsyncPreLogin(AsyncPlayerPreLoginEvent event) {
         if (event.getLoginResult() != AsyncPlayerPreLoginEvent.Result.ALLOWED) return;
         if (sqlStorage != null && sqlStorage.isEnabled()) {
-            SqlStorage.PunishmentRecord ban = sqlStorage.getActiveBan(event.getUniqueId());
+            SqlStorage.PunishmentRecord ban = sqlStorage.getActiveBan(event.getUniqueId(), event.getName());
             if (ban != null) {
                 String dur = ban.expiresAt() <= 0L
                         ? "Permanent"

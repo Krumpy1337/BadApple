@@ -182,17 +182,33 @@ public final class ShopManager implements Listener {
         ShopDefinition def = new ShopDefinition(clean, "&8" + clean);
         shops.put(clean, def);
         save();
+        syncTemplateToSql(def);
         return def;
     }
 
     public boolean deleteShop(String id) {
         if (id == null) return false;
-        ShopDefinition removed = shops.remove(id.trim().toLowerCase(Locale.ROOT));
+        String clean = id.trim().toLowerCase(Locale.ROOT);
+        ShopDefinition removed = shops.remove(clean);
         if (removed != null) {
             save();
+            if (sqlStorage != null && sqlStorage.isEnabled()) {
+                sqlStorage.deleteSharedTemplate("shop", clean);
+            }
             return true;
         }
         return false;
+    }
+
+    public void reloadFromSql() {
+        if (sqlStorage == null || !sqlStorage.isEnabled()) return;
+        Map<String, String> remote = sqlStorage.loadSharedTemplates("shop");
+        for (var entry : remote.entrySet()) {
+            if (entry.getValue() == null || entry.getValue().isBlank()) continue;
+            YamlConfiguration y = YamlConfiguration.loadConfiguration(new StringReader(entry.getValue()));
+            ShopDefinition def = parseShopSection(entry.getKey(), y);
+            shops.put(def.getId(), def);
+        }
     }
 
     public void openShop(Player player, String shopId) {

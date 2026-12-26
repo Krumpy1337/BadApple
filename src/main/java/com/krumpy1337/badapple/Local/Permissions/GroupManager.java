@@ -82,6 +82,17 @@ public class GroupManager extends Groups {
         List<String> achievements = new ArrayList<>();
         String customTabName = "";
         boolean serverOwner = false;
+        String tempGroup = "";
+        String tempGroupFallback = "Copper";
+        long tempGroupExpiresAt = 0L;
+        Map<String, Long> tempPermissions = new HashMap<>();
+        double coinBoosterMultiplier = 1.0;
+        long coinBoosterExpiresAt = 0L;
+        boolean hudEnabled = true;
+        long lastDailyClaimEpochDay = 0L;
+        int dailyStreak = 0;
+        long playtimeSeconds = 0L;
+        List<String> claimedPlaytimeMilestones = new ArrayList<>();
         volatile boolean dirty = false;
     }
 
@@ -204,6 +215,31 @@ public class GroupManager extends Groups {
         if (profile.petSitting) obj.addProperty("petSitting", true);
         if (profile.customTabName != null && !profile.customTabName.isEmpty()) obj.addProperty("customTabName", profile.customTabName);
         if (profile.serverOwner) obj.addProperty("serverOwner", true);
+        if (profile.tempGroup != null && !profile.tempGroup.isEmpty() && profile.tempGroupExpiresAt > 0L) {
+            obj.addProperty("tempGroup", profile.tempGroup);
+            obj.addProperty("tempGroupFallback", profile.tempGroupFallback == null ? "Copper" : profile.tempGroupFallback);
+            obj.addProperty("tempGroupExpiresAt", profile.tempGroupExpiresAt);
+        }
+        if (profile.tempPermissions != null && !profile.tempPermissions.isEmpty()) {
+            JsonObject tp = new JsonObject();
+            for (var e : profile.tempPermissions.entrySet()) {
+                if (e.getValue() != null && e.getValue() > 0L) tp.addProperty(e.getKey(), e.getValue());
+            }
+            if (tp.size() > 0) obj.add("tempPermissions", tp);
+        }
+        if (profile.coinBoosterMultiplier > 1.0 && profile.coinBoosterExpiresAt > 0L) {
+            obj.addProperty("coinBoosterMultiplier", profile.coinBoosterMultiplier);
+            obj.addProperty("coinBoosterExpiresAt", profile.coinBoosterExpiresAt);
+        }
+        obj.addProperty("hudEnabled", profile.hudEnabled);
+        if (profile.lastDailyClaimEpochDay > 0L) obj.addProperty("lastDailyClaimEpochDay", profile.lastDailyClaimEpochDay);
+        if (profile.dailyStreak > 0) obj.addProperty("dailyStreak", profile.dailyStreak);
+        if (profile.playtimeSeconds > 0L) obj.addProperty("playtimeSeconds", profile.playtimeSeconds);
+        if (profile.claimedPlaytimeMilestones != null && !profile.claimedPlaytimeMilestones.isEmpty()) {
+            JsonArray pm = new JsonArray();
+            for (String m : profile.claimedPlaytimeMilestones) pm.add(m);
+            obj.add("claimedPlaytimeMilestones", pm);
+        }
         if (profile.socialLinks != null && !profile.socialLinks.isEmpty()) {
             JsonObject soc = new JsonObject();
             for (var e : profile.socialLinks.entrySet()) {
@@ -240,6 +276,27 @@ public class GroupManager extends Groups {
             if (obj.has("petSitting")) profile.petSitting = obj.get("petSitting").getAsBoolean();
             if (obj.has("customTabName")) profile.customTabName = obj.get("customTabName").getAsString();
             if (obj.has("serverOwner")) profile.serverOwner = obj.get("serverOwner").getAsBoolean();
+            if (obj.has("tempGroup")) profile.tempGroup = obj.get("tempGroup").getAsString();
+            if (obj.has("tempGroupFallback")) profile.tempGroupFallback = obj.get("tempGroupFallback").getAsString();
+            if (obj.has("tempGroupExpiresAt")) profile.tempGroupExpiresAt = obj.get("tempGroupExpiresAt").getAsLong();
+            if (obj.has("tempPermissions") && obj.get("tempPermissions").isJsonObject()) {
+                profile.tempPermissions.clear();
+                for (var e : obj.getAsJsonObject("tempPermissions").entrySet()) {
+                    profile.tempPermissions.put(e.getKey(), e.getValue().getAsLong());
+                }
+            }
+            if (obj.has("coinBoosterMultiplier")) profile.coinBoosterMultiplier = obj.get("coinBoosterMultiplier").getAsDouble();
+            if (obj.has("coinBoosterExpiresAt")) profile.coinBoosterExpiresAt = obj.get("coinBoosterExpiresAt").getAsLong();
+            if (obj.has("hudEnabled")) profile.hudEnabled = obj.get("hudEnabled").getAsBoolean();
+            if (obj.has("lastDailyClaimEpochDay")) profile.lastDailyClaimEpochDay = obj.get("lastDailyClaimEpochDay").getAsLong();
+            if (obj.has("dailyStreak")) profile.dailyStreak = obj.get("dailyStreak").getAsInt();
+            if (obj.has("playtimeSeconds")) profile.playtimeSeconds = obj.get("playtimeSeconds").getAsLong();
+            if (obj.has("claimedPlaytimeMilestones") && obj.get("claimedPlaytimeMilestones").isJsonArray()) {
+                profile.claimedPlaytimeMilestones.clear();
+                for (JsonElement m : obj.getAsJsonArray("claimedPlaytimeMilestones")) {
+                    profile.claimedPlaytimeMilestones.add(m.getAsString());
+                }
+            }
             if (obj.has("socialLinks") && obj.get("socialLinks").isJsonObject()) {
                 profile.socialLinks.clear();
                 for (var e : obj.getAsJsonObject("socialLinks").entrySet()) {
@@ -842,6 +899,11 @@ public class GroupManager extends Groups {
     public void addGroupToTrack(String track, String group) { GroupConfig.addGroupToTrack(track, group); }
     public void removeGroupFromTrack(String track, String group) { GroupConfig.removeGroupFromTrack(track, group); }
 
+    public String getGroupByUuid(UUID uuid, String knownName) {
+        if (uuid == null) return "Copper";
+        return loadProfile(uuid, knownName).group;
+    }
+
     public void promotePlayer(Player player, String track) {
         String playerGroup = getGroup(player);
         List<String> groups = GroupConfig.getTrackGroups(track);
@@ -854,6 +916,20 @@ public class GroupManager extends Groups {
         }
     }
 
+    public String promotePlayerByUuid(UUID uuid, String knownName, String track) {
+        if (uuid == null) return "Copper";
+        String current = getGroupByUuid(uuid, knownName);
+        List<String> groups = GroupConfig.getTrackGroups(track);
+        if (current == null || current.isEmpty() || groups.isEmpty()) return current;
+        int index = groups.indexOf(current);
+        if (index >= 0 && index < groups.size() - 1) {
+            String next = groups.get(index + 1);
+            setGroupByUuid(uuid, next, knownName);
+            return next;
+        }
+        return current;
+    }
+
     public void demotePlayer(Player player, String track) {
         String playerGroup = getGroup(player);
         List<String> groups = GroupConfig.getTrackGroups(track);
@@ -864,6 +940,20 @@ public class GroupManager extends Groups {
             PermissionManager.applyGroupPermissions(player);
             TabManager();
         }
+    }
+
+    public String demotePlayerByUuid(UUID uuid, String knownName, String track) {
+        if (uuid == null) return "Copper";
+        String current = getGroupByUuid(uuid, knownName);
+        List<String> groups = GroupConfig.getTrackGroups(track);
+        if (current == null || current.isEmpty() || groups.isEmpty()) return current;
+        int index = groups.indexOf(current);
+        if (index > 0) {
+            String prev = groups.get(index - 1);
+            setGroupByUuid(uuid, prev, knownName);
+            return prev;
+        }
+        return current;
     }
 
     public void refreshOnlineMembers() {
@@ -1210,29 +1300,219 @@ public class GroupManager extends Groups {
             }
             if (viewerTesting) {
                 Scoreboard localBoard = scoreboardManager.getNewScoreboard();
-                for (Team src : scoreboard.getTeams()) {
-                    Team copy = localBoard.registerNewTeam(src.getName());
-                    copy.setCanSeeFriendlyInvisibles(false);
-                    copy.setPrefix(src.getPrefix());
-                    copy.setSuffix(src.getSuffix());
-                    for (String entry : src.getEntries()) {
-                        if (!entry.equals(viewer.getName())) {
-                            copy.addEntry(entry);
-                        }
-                    }
-                }
-                Team testTeam = localBoard.registerNewTeam("000_testing");
-                testTeam.setCanSeeFriendlyInvisibles(false);
-                testTeam.setPrefix(formatTestingPrefix(testingGroup));
-                String formattedSuffix = playerSuffix.getOrDefault(viewer.getName(), "");
-                if (!formattedSuffix.isEmpty()) testTeam.setSuffix(" " + formattedSuffix);
-                testTeam.addEntry(viewer.getName());
+                copyTeamsToScoreboard(scoreboard, localBoard, viewer.getName(), testingGroup, playerSuffix.getOrDefault(viewer.getName(), ""));
                 if (viewer.getScoreboard() != localBoard) {
                     viewer.setScoreboard(localBoard);
                 }
+            } else if (com.krumpy1337.badapple.Local.Commands.HudStudioCommand.hasActiveHudBoard(viewer)) {
+                copyTeamsToScoreboard(scoreboard, viewer.getScoreboard(), viewer.getName(), null, playerSuffix.getOrDefault(viewer.getName(), ""));
             } else if (viewer.getScoreboard() != scoreboard) {
                 viewer.setScoreboard(scoreboard);
             }
+        }
+    }
+
+    public static void copyTeamsToScoreboard(Scoreboard source, Scoreboard target, String viewerName,
+                                             String testingGroup, String viewerFormattedSuffix) {
+        if (source == null || target == null || source == target) return;
+        for (Team src : source.getTeams()) {
+            Team copy = target.getTeam(src.getName());
+            if (copy == null) copy = target.registerNewTeam(src.getName());
+            if (copy.canSeeFriendlyInvisibles()) copy.setCanSeeFriendlyInvisibles(false);
+            if (!Objects.equals(copy.getPrefix(), src.getPrefix())) copy.setPrefix(src.getPrefix());
+            if (!Objects.equals(copy.getSuffix(), src.getSuffix())) copy.setSuffix(src.getSuffix());
+            for (String existing : new ArrayList<>(copy.getEntries())) {
+                if (!src.hasEntry(existing) || (testingGroup != null && existing.equals(viewerName))) {
+                    copy.removeEntry(existing);
+                }
+            }
+            for (String entry : src.getEntries()) {
+                if (testingGroup != null && entry.equals(viewerName)) continue;
+                if (!copy.hasEntry(entry)) copy.addEntry(entry);
+            }
+        }
+        if (testingGroup != null && viewerName != null) {
+            Team testTeam = target.getTeam("000_testing");
+            if (testTeam == null) testTeam = target.registerNewTeam("000_testing");
+            testTeam.setCanSeeFriendlyInvisibles(false);
+            testTeam.setPrefix(new GroupManager().formatTestingPrefix(testingGroup));
+            String sfx = (viewerFormattedSuffix == null || viewerFormattedSuffix.isEmpty()) ? "" : (" " + viewerFormattedSuffix);
+            if (!Objects.equals(testTeam.getSuffix(), sfx)) testTeam.setSuffix(sfx);
+            if (!testTeam.hasEntry(viewerName)) testTeam.addEntry(viewerName);
+        }
+    }
+
+    // --- Timed Ranks, Timed Permissions, Boosters, HUD, Daily Streaks & Playtime ---
+
+    public void setTempGroup(UUID uuid, String knownName, String groupName, long durationMs) {
+        if (uuid == null || groupName == null || groupName.isBlank() || durationMs <= 0L) return;
+        String resolved = GroupConfig.resolveGroupName(groupName);
+        if (resolved == null) return;
+        PlayerProfile profile = loadProfile(uuid, knownName);
+        if (profile.tempGroup == null || profile.tempGroup.isBlank() || profile.tempGroupExpiresAt <= System.currentTimeMillis()) {
+            profile.tempGroupFallback = (profile.group == null || profile.group.isBlank()) ? "Copper" : profile.group;
+        }
+        profile.tempGroup = resolved;
+        profile.tempGroupExpiresAt = System.currentTimeMillis() + durationMs;
+        profile.group = resolved;
+        saveProfile(uuid, profile);
+        Player online = Bukkit.getPlayer(uuid);
+        if (online != null) {
+            PermissionManager.applyGroupPermissions(online);
+            TabManager();
+        }
+    }
+
+    public long getTempGroupExpiresAt(Player player) {
+        if (player == null) return 0L;
+        PlayerProfile p = loadProfile(player.getUniqueId(), player.getName());
+        return (p.tempGroup != null && !p.tempGroup.isEmpty() && p.tempGroupExpiresAt > System.currentTimeMillis())
+                ? p.tempGroupExpiresAt : 0L;
+    }
+
+    public void addTempPermission(UUID uuid, String knownName, String permission, long durationMs) {
+        if (uuid == null || permission == null || permission.isBlank() || durationMs <= 0L) return;
+        String node = permission.trim().toLowerCase(java.util.Locale.ROOT);
+        PlayerProfile profile = loadProfile(uuid, knownName);
+        profile.tempPermissions.put(node, System.currentTimeMillis() + durationMs);
+        if (!profile.customPermissions.contains(node)) {
+            profile.customPermissions.add(node);
+        }
+        saveProfile(uuid, profile);
+        Player online = Bukkit.getPlayer(uuid);
+        if (online != null) PermissionManager.applyGroupPermissions(online);
+    }
+
+    public void activateCoinBooster(Player player, double multiplier, long durationMs) {
+        if (player == null || multiplier <= 1.0 || durationMs <= 0L) return;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        profile.coinBoosterMultiplier = multiplier;
+        profile.coinBoosterExpiresAt = System.currentTimeMillis() + durationMs;
+        saveProfile(player.getUniqueId(), profile);
+    }
+
+    public double getCoinMultiplier(Player player) {
+        if (player == null) return 1.0;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        if (profile.coinBoosterMultiplier > 1.0 && profile.coinBoosterExpiresAt > System.currentTimeMillis()) {
+            return profile.coinBoosterMultiplier;
+        }
+        return 1.0;
+    }
+
+    public long getCoinBoosterExpiresAt(Player player) {
+        if (player == null) return 0L;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        return (profile.coinBoosterMultiplier > 1.0 && profile.coinBoosterExpiresAt > System.currentTimeMillis())
+                ? profile.coinBoosterExpiresAt : 0L;
+    }
+
+    public int addCoinsWithBooster(Player player, int baseAmount) {
+        if (player == null || baseAmount <= 0) return 0;
+        double mult = getCoinMultiplier(player);
+        int finalAmount = (int) Math.round(baseAmount * mult);
+        addCoins(player, finalAmount);
+        return finalAmount;
+    }
+
+    public void checkTimedExpirations() {
+        long now = System.currentTimeMillis();
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            PlayerProfile profile = loadProfile(p.getUniqueId(), p.getName());
+            boolean changed = false;
+            boolean permRefresh = false;
+
+            if (profile.tempGroup != null && !profile.tempGroup.isEmpty()
+                    && profile.tempGroupExpiresAt > 0L && now >= profile.tempGroupExpiresAt) {
+                String fallback = (profile.tempGroupFallback == null || profile.tempGroupFallback.isBlank())
+                        ? "Copper" : profile.tempGroupFallback;
+                String expiredRank = profile.tempGroup;
+                profile.group = fallback;
+                profile.tempGroup = "";
+                profile.tempGroupExpiresAt = 0L;
+                changed = true;
+                permRefresh = true;
+                p.sendMessage("§eYour temporary rank §f" + expiredRank + " §ehas expired. Reverted to §f" + fallback + "§e.");
+            }
+
+            if (profile.tempPermissions != null && !profile.tempPermissions.isEmpty()) {
+                var it = profile.tempPermissions.entrySet().iterator();
+                while (it.hasNext()) {
+                    var e = it.next();
+                    if (now >= e.getValue()) {
+                        profile.customPermissions.remove(e.getKey());
+                        it.remove();
+                        changed = true;
+                        permRefresh = true;
+                    }
+                }
+            }
+
+            if (profile.coinBoosterExpiresAt > 0L && now >= profile.coinBoosterExpiresAt) {
+                profile.coinBoosterMultiplier = 1.0;
+                profile.coinBoosterExpiresAt = 0L;
+                changed = true;
+                p.sendMessage("§eYour Coin Booster has expired.");
+            }
+
+            if (changed) {
+                saveProfile(p.getUniqueId(), profile);
+                if (permRefresh) {
+                    PermissionManager.applyGroupPermissions(p);
+                    TabManager();
+                }
+            }
+        }
+    }
+
+    public boolean isHudEnabled(Player player) {
+        return player == null || loadProfile(player.getUniqueId(), player.getName()).hudEnabled;
+    }
+
+    public void setHudEnabled(Player player, boolean enabled) {
+        if (player == null) return;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        profile.hudEnabled = enabled;
+        saveProfile(player.getUniqueId(), profile);
+    }
+
+    public int getDailyStreak(Player player) {
+        return player == null ? 0 : loadProfile(player.getUniqueId(), player.getName()).dailyStreak;
+    }
+
+    public long getLastDailyClaimEpochDay(Player player) {
+        return player == null ? 0L : loadProfile(player.getUniqueId(), player.getName()).lastDailyClaimEpochDay;
+    }
+
+    public void recordDailyClaim(Player player, long epochDay, int newStreak) {
+        if (player == null) return;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        profile.lastDailyClaimEpochDay = epochDay;
+        profile.dailyStreak = newStreak;
+        saveProfile(player.getUniqueId(), profile);
+    }
+
+    public long getPlaytimeSeconds(Player player) {
+        return player == null ? 0L : loadProfile(player.getUniqueId(), player.getName()).playtimeSeconds;
+    }
+
+    public void addPlaytimeSeconds(Player player, long deltaSeconds) {
+        if (player == null || deltaSeconds <= 0L) return;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        profile.playtimeSeconds += deltaSeconds;
+        saveProfile(player.getUniqueId(), profile);
+    }
+
+    public boolean hasPlaytimeMilestone(Player player, String milestoneId) {
+        return player != null && loadProfile(player.getUniqueId(), player.getName()).claimedPlaytimeMilestones.contains(milestoneId);
+    }
+
+    public void markPlaytimeMilestone(Player player, String milestoneId) {
+        if (player == null || milestoneId == null) return;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        if (!profile.claimedPlaytimeMilestones.contains(milestoneId)) {
+            profile.claimedPlaytimeMilestones.add(milestoneId);
+            saveProfile(player.getUniqueId(), profile);
         }
     }
 

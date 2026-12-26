@@ -154,8 +154,17 @@ public final class RankStoreMenu implements CommandExecutor, Listener, TabComple
                         "§7• §fJoin during Maintenance Mode!",
                         "§7• §fIncludes Gold perks + Sculk Visor + Axolotl Pet",
                         "§7• §eAwarded to community beta testers.")));
+        double activeMult = groupManager.getCoinMultiplier(player);
+        inv.setItem(30, GuiItemFactory.createItem(Material.EXPERIENCE_BOTTLE, "§e1.5x Coin Booster §7(1 Hour)",
+                List.of("§7Multiplies Daily & Playtime Coin rewards.",
+                        activeMult > 1.0 ? "§aActive Booster: §e" + activeMult + "x" : "§7Cost: §e750 Coins",
+                        "§aClick to activate for 1 hour!")));
         inv.setItem(31, GuiItemFactory.createItem(Material.GOLD_BLOCK, "§eVisit Web Store",
                 List.of("§7Support the network & unlock ranks,", "§7crates, and exclusive cosmetics!", "§b" + storeUrl, "", "§eClick to send link to chat.")));
+        inv.setItem(32, GuiItemFactory.createGlowingItem(Material.DRAGON_BREATH, "§6§l2.0x Coin Booster §7(1 Hour)",
+                List.of("§7Double Daily & Playtime Coin rewards!",
+                        activeMult > 1.0 ? "§aActive Booster: §e" + activeMult + "x" : "§7Cost: §e1,500 Coins",
+                        "§aClick to activate for 1 hour!")));
         inv.setItem(33, GuiItemFactory.createItem(Material.BELL, "§cContent Creator Track",
                 List.of("§7Ranks: §5Twitch §7→ §cYouTube §7→ §6✦ Partner",
                         "§7• §fExclusive Creator pets, outfits & gadgets",
@@ -186,6 +195,22 @@ public final class RankStoreMenu implements CommandExecutor, Listener, TabComple
         }
         if (slot == 49) {
             player.closeInventory();
+            return;
+        }
+        if (slot == 30 || slot == 32) {
+            double mult = slot == 30 ? 1.5 : 2.0;
+            int cost = slot == 30 ? 750 : 1500;
+            int curCoins = groupManager.getCoins(player);
+            if (curCoins < cost) {
+                player.sendMessage("§cYou need §e" + cost + " Coins §cto activate a " + mult + "x Coin Booster.");
+                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
+                return;
+            }
+            groupManager.setCoins(player, curCoins - cost);
+            groupManager.activateCoinBooster(player, mult, 3_600_000L);
+            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.9f, 1.4f);
+            player.sendMessage("§a★ Activated §e" + mult + "x Coin Booster §afor §b1 Hour§a!");
+            openStore(player, backCallbacks.get(player.getUniqueId()));
             return;
         }
         if (slot == 31) {

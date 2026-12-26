@@ -69,6 +69,7 @@ public final class SetupModeManager implements CommandExecutor, Listener, TabCom
     private PlayerJoinListener playerJoinListener;
     private NpcManager npcManager;
     private NpcStudioCommand npcStudio;
+    private RegionProtectionManager regionManager;
     private com.krumpy1337.badapple.Local.Collectibles.CollectiblesManager collectiblesManager;
 
     public SetupModeManager(BadApple plugin, GroupManager groupManager) {
@@ -87,6 +88,10 @@ public final class SetupModeManager implements CommandExecutor, Listener, TabCom
         this.playerJoinListener = playerJoinListener;
         this.npcManager = npcManager;
         this.npcStudio = npcStudio;
+    }
+
+    public void setRegionManager(RegionProtectionManager regionManager) {
+        this.regionManager = regionManager;
     }
 
     public static boolean isInSetup(Player player) {
@@ -243,6 +248,11 @@ public final class SetupModeManager implements CommandExecutor, Listener, TabCom
         inv.setItem(4, makeTool(Material.ENCHANTED_BOOK, false, "studio",
                 "§e📖 NPC, Shop & Quest Studio",
                 List.of("§7Right-click: §fOpen /npc Studio GUI")));
+        inv.setItem(5, makeTool(Material.GOLDEN_AXE, true, "region_wand",
+                "§d⚐ Region Protection Wand",
+                List.of("§7Left-click block: §fSet Pos1",
+                        "§7Right-click block: §fSet Pos2",
+                        "§7Shift+Right-click: §eOpen /regions GUI")));
         inv.setItem(6, makeTool(Material.BEACON, false, "setspawn",
                 "§b⚑ Set Server Spawn",
                 List.of("§7Right-click: §fSet server spawn at your feet")));
@@ -348,6 +358,18 @@ public final class SetupModeManager implements CommandExecutor, Listener, TabCom
             }
             case "studio" -> {
                 if (isRight && npcStudio != null) npcStudio.openStudioHub(player);
+            }
+            case "region_wand" -> {
+                if (regionManager == null) return;
+                if (isRight && player.isSneaking()) {
+                    regionManager.openRegionsGui(player);
+                } else if (action == Action.LEFT_CLICK_BLOCK && event.getClickedBlock() != null) {
+                    regionManager.setPos1(player, event.getClickedBlock().getLocation());
+                } else if (action == Action.RIGHT_CLICK_BLOCK && event.getClickedBlock() != null) {
+                    regionManager.setPos2(player, event.getClickedBlock().getLocation());
+                } else if (isRight) {
+                    regionManager.openRegionsGui(player);
+                }
             }
             case "setspawn" -> {
                 if (isRight) SpawnCommand.setSpawnLocation(plugin, player);

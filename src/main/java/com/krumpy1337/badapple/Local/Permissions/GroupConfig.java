@@ -44,6 +44,9 @@ public final class GroupConfig {
             "badapple.myprofile", "badapple.friends", "badapple.party",
             "badapple.guild", "badapple.collectibles", "badapple.store",
             "badapple.tablist", "badapple.tabname",
+            "badapple.tpa", "badapple.home", "badapple.homes.unlimited",
+            "badapple.warp", "badapple.warp.admin", "badapple.back",
+            "badapple.tickets", "badapple.hud", "badapple.daily", "badapple.trade", "badapple.ah",
             "badapple.staffchat", "badapple.maintenance.bypass", "badapple.collectibles.all"
     );
 
@@ -64,6 +67,8 @@ public final class GroupConfig {
         g.put("Copper", new DefaultGroupSpec("Copper", "&8[&6Copper&8] &r", "", 500, List.of(
                 "badapple.cosmetics", "badapple.myprofile", "badapple.friends",
                 "badapple.party", "badapple.guild", "badapple.collectibles", "badapple.store",
+                "badapple.tpa", "badapple.home", "badapple.warp",
+                "badapple.daily", "badapple.trade", "badapple.ah",
                 "essentials.spawn", "essentials.motd", "essentials.list", "essentials.helpop",
                 "essentials.tpa", "essentials.tpaccept", "essentials.tpdeny",
                 "essentials.pay", "essentials.balance", "essentials.balancetop",
@@ -75,6 +80,7 @@ public final class GroupConfig {
                 "essentials.warp", "essentials.warp.list", "essentials.kit"
         ), ironCos));
         g.put("Gold", new DefaultGroupSpec("Gold", "&8[&eGold&8] &r", "Iron", 300, List.of(
+                "badapple.back",
                 "collectible:pet:wolf_pup", "collectible:gadget:confetti_popper",
                 "essentials.back", "essentials.back.ondeath", "essentials.workbench",
                 "essentials.hat", "essentials.ptime", "essentials.pweather"
@@ -128,7 +134,7 @@ public final class GroupConfig {
 
         // Moderation Team Track
         g.put("Trainee", new DefaultGroupSpec("Trainee", "&8[&eTrainee&8] &r", "Diamond", 35, List.of(
-                "badapple.staffchat", "badapple.2fa", "badapple.maintenance.bypass",
+                "badapple.staffchat", "badapple.2fa", "badapple.maintenance.bypass", "badapple.tickets",
                 "minecraft.command.kick", "essentials.mute", "essentials.kick",
                 "essentials.helpop.receive", "essentials.seen", "essentials.mute.notify", "essentials.kick.notify"
         ), diamondCos));
@@ -148,6 +154,7 @@ public final class GroupConfig {
         ), staffCos));
         g.put("Admin", new DefaultGroupSpec("Admin", "&7[&4&lADMIN&r&7] &r", "SeniorMod", 10, List.of(
                 "badapple.admin", "badapple.tablist", "badapple.worldsetup", "badapple.setup", "badapple.npc", "badapple.testing",
+                "badapple.hud", "badapple.warp.admin", "badapple.homes.unlimited", "badapple.tickets",
                 "badapple.group", "badapple.gamemode", "badapple.gamemode.other",
                 "badapple.fly.other", "badapple.nickname.other", "badapple.chunkpregeneration",
                 "badapple.api", "badapple.collectibles.all",

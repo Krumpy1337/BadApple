@@ -1,9 +1,15 @@
 package com.krumpy1337.badapple.Local.Commands;
 
-import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
-
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
 import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
+import com.krumpy1337.badapple.Local.Permissions.GroupManager;
+import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+import com.krumpy1337.badapple.Local.Permissions.VanishManager;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
@@ -15,26 +21,39 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Teleport commands and GUI: /tp, /tpa, /tpaccept, /tpdeny with expiring requests.
+ * Teleport commands and GUI: staff /tp, and all-player /tpa, /tpahere, /tpaccept, /tpdeny with clickable prompts.
  */
 public class TpCommand implements CommandExecutor, Listener, TabCompleter {
     private static final String TITLE = "§8Teleport Players";
     private static final long REQUEST_TTL_MS = 60_000L;
 
-    private record TpRequest(UUID requesterId, long createdAt) {}
-    private final Map<UUID, TpRequest> pendingRequests = new HashMap<>();
+    private record TpRequest(UUID requesterId, boolean here, long createdAt) {}
+    private final Map<UUID, TpRequest> pendingRequests = new ConcurrentHashMap<>();
+    private final GroupManager groupManager = new GroupManager();
+    private HomeWarpManager homeWarpManager;
+
+    public void setHomeWarpManager(HomeWarpManager homeWarpManager) {
+        this.homeWarpManager = homeWarpManager;
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        pendingRequests.remove(event.getPlayer().getUniqueId());
+    }
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
@@ -43,11 +62,11 @@ public class TpCommand implements CommandExecutor, Listener, TabCompleter {
             return true;
         }
 
-        String name = command.getName().toLowerCase();
+        String name = command.getName().toLowerCase(Locale.ROOT);
         switch (name) {
             case "tp" -> {
                 if (!VanillaOpManager.isEffectiveOp(player) && !player.hasPermission("badapple.tp")) {
-                    player.sendMessage("§cStaff only: you do not have permission to use teleport.");
+                    player.sendMessage("§cStaff only: you do not have permission to use /tp.");
                     return true;
                 }
                 if (args.length > 0) {
@@ -56,6 +75,7 @@ public class TpCommand implements CommandExecutor, Listener, TabCompleter {
                         player.sendMessage("§cPlayer not found or not online.");
                         return true;
                     }
+                    if (homeWarpManager != null) homeWarpManager.recordBackLocation(player, player.getLocation());
                     player.teleport(target.getLocation());
                     player.sendMessage("§aTeleported to §f" + target.getName() + "§a.");
                     return true;
@@ -64,13 +84,20 @@ public class TpCommand implements CommandExecutor, Listener, TabCompleter {
                 openMenu(player);
                 return true;
             }
-            case "tpa" -> {
+            case "tpa", "tpahere" -> {
+                boolean here = "tpahere".equals(name);
+                if (!VanillaOpManager.isEffectiveOp(player)
+                        && !player.hasPermission("badapple.tpa")
+                        && !player.hasPermission("badapple.tp")) {
+                    player.sendMessage("§cYou do not have permission to send teleport requests.");
+                    return true;
+                }
                 if (args.length != 1) {
-                    player.sendMessage("§cUsage: /tpa <player>");
+                    player.sendMessage("§cUsage: /" + name + " <player>");
                     return true;
                 }
                 Player target = Bukkit.getPlayerExact(args[0]);
-                if (target == null) {
+                if (target == null || (VanishManager.isVanished(target) && !groupManager.isStaff(player))) {
                     player.sendMessage("§cPlayer not found or not online.");
                     return true;
                 }
@@ -78,20 +105,23 @@ public class TpCommand implements CommandExecutor, Listener, TabCompleter {
                     player.sendMessage("§cYou cannot send a teleport request to yourself.");
                     return true;
                 }
-                if (!VanillaOpManager.isEffectiveOp(target) && !target.hasPermission("badapple.tp")) {
-                    player.sendMessage("§cThat player is not available for teleport requests.");
-                    return true;
-                }
-                pendingRequests.put(target.getUniqueId(), new TpRequest(player.getUniqueId(), System.currentTimeMillis()));
-                target.sendMessage("§a" + player.getName() + " wants to teleport to you. Type §f/tpaccept§a or §f/tpdeny§a (expires in 60s).");
-                player.sendMessage("§aTeleport request sent to §f" + target.getName() + "§a.");
+                pendingRequests.put(target.getUniqueId(), new TpRequest(player.getUniqueId(), here, System.currentTimeMillis()));
+                Component prompt = Component.text(player.getName(), NamedTextColor.YELLOW)
+                        .append(Component.text(here
+                                ? " wants you to teleport to them. "
+                                : " wants to teleport to you. ", NamedTextColor.GREEN))
+                        .append(Component.text("[✔ Accept]", NamedTextColor.GREEN, TextDecoration.BOLD)
+                                .clickEvent(ClickEvent.runCommand("/tpaccept"))
+                                .hoverEvent(HoverEvent.showText(Component.text("Click to accept", NamedTextColor.GRAY))))
+                        .append(Component.space())
+                        .append(Component.text("[✖ Deny]", NamedTextColor.RED, TextDecoration.BOLD)
+                                .clickEvent(ClickEvent.runCommand("/tpdeny"))
+                                .hoverEvent(HoverEvent.showText(Component.text("Click to deny", NamedTextColor.GRAY))));
+                target.sendMessage(prompt);
+                player.sendMessage("§aTeleport request sent to §f" + target.getName() + "§a (expires in 60s).");
                 return true;
             }
             case "tpaccept" -> {
-                if (!VanillaOpManager.isEffectiveOp(player) && !player.hasPermission("badapple.tp")) {
-                    player.sendMessage("§cStaff only: you do not have permission to accept teleport requests.");
-                    return true;
-                }
                 TpRequest req = pendingRequests.remove(player.getUniqueId());
                 if (req == null || (System.currentTimeMillis() - req.createdAt()) > REQUEST_TTL_MS) {
                     player.sendMessage("§cYou have no active teleport requests.");
@@ -102,16 +132,20 @@ public class TpCommand implements CommandExecutor, Listener, TabCompleter {
                     player.sendMessage("§cThe requesting player is no longer online.");
                     return true;
                 }
-                requester.teleport(player.getLocation());
-                requester.sendMessage("§aYour teleport request was accepted by §f" + player.getName() + "§a.");
-                player.sendMessage("§aAccepted §f" + requester.getName() + "§a's teleport request.");
+                if (req.here()) {
+                    if (homeWarpManager != null) homeWarpManager.recordBackLocation(player, player.getLocation());
+                    player.teleport(requester.getLocation());
+                    requester.sendMessage("§f" + player.getName() + " §aaccepted your /tpahere request.");
+                    player.sendMessage("§aTeleported to §f" + requester.getName() + "§a.");
+                } else {
+                    if (homeWarpManager != null) homeWarpManager.recordBackLocation(requester, requester.getLocation());
+                    requester.teleport(player.getLocation());
+                    requester.sendMessage("§aYour teleport request was accepted by §f" + player.getName() + "§a.");
+                    player.sendMessage("§aAccepted §f" + requester.getName() + "§a's teleport request.");
+                }
                 return true;
             }
             case "tpdeny" -> {
-                if (!VanillaOpManager.isEffectiveOp(player) && !player.hasPermission("badapple.tp")) {
-                    player.sendMessage("§cStaff only: you do not have permission to deny teleport requests.");
-                    return true;
-                }
                 TpRequest req = pendingRequests.remove(player.getUniqueId());
                 if (req == null || (System.currentTimeMillis() - req.createdAt()) > REQUEST_TTL_MS) {
                     player.sendMessage("§cYou have no active teleport requests.");
@@ -171,6 +205,7 @@ public class TpCommand implements CommandExecutor, Listener, TabCompleter {
         }
         if (item.getType() != Material.PLAYER_HEAD) return;
 
+        @SuppressWarnings("deprecation")
         String targetName = ChatColor.stripColor(item.getItemMeta().getDisplayName());
         Player target = Bukkit.getPlayerExact(targetName);
         if (target == null) {
@@ -179,6 +214,7 @@ public class TpCommand implements CommandExecutor, Listener, TabCompleter {
             return;
         }
 
+        if (homeWarpManager != null) homeWarpManager.recordBackLocation(player, player.getLocation());
         player.teleport(target.getLocation());
         player.sendMessage("§aTeleported to §f" + target.getName() + "§a.");
         player.closeInventory();
@@ -187,9 +223,13 @@ public class TpCommand implements CommandExecutor, Listener, TabCompleter {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
+            boolean isStaff = !(sender instanceof Player p) || groupManager.isStaff(p);
             List<String> matches = new ArrayList<>();
             for (Player player : Bukkit.getOnlinePlayers()) {
-                if (player.getName().toLowerCase().startsWith(args[0].toLowerCase())) matches.add(player.getName());
+                if (VanishManager.isVanished(player) && !isStaff) continue;
+                if (player.getName().toLowerCase(Locale.ROOT).startsWith(args[0].toLowerCase(Locale.ROOT))) {
+                    matches.add(player.getName());
+                }
             }
             return matches;
         }

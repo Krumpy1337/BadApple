@@ -2,14 +2,14 @@
   <img src="assets/banner.png" alt="BadApple Banner" width="100%" />
 </p>
 
-# BadApple v2.1.0
+# BadApple v2.2.0
 
 [![Java 25](https://img.shields.io/badge/Java-25-orange.svg)](https://adoptium.net/)
 [![Paper 26.4.1](https://img.shields.io/badge/Paper-26.4.1-blue.svg)](https://papermc.io/)
 [![Velocity Network](https://img.shields.io/badge/Proxy-Velocity-00bcd4.svg)](https://papermc.io/software/velocity)
 [![HTTP API v1](https://img.shields.io/badge/HTTP%20API-v1-4caf50.svg)](docs/API.md)
 
-**BadApple** is an all-in-one, GUI-first **Paper / Purpur / Velocity** network management suite. It replaces a dozen separate plugins with a single zero-dependency jar covering **`/setup` server fleet & Nodeyard cloud deployment**, **5-track ranks & ghost `Server Owner` permissions**, **cross-server PostgreSQL sync**, **`/worldsetup` & `/npc` Studio (NPCs, Coin Shops, Quests)**, **`/myprofile` & cross-server Friends/Parties/Guilds**, **`/collectibles` & custom Lobby pets**, **`/chatmenu`**, **`/serverbio` & `/tablist`**, **Modrinth `/plugins`**, **Staff `/2fa` & OP lock**, and an **authenticated HTTP API v1**.
+**BadApple** is an all-in-one, GUI-first **Paper / Purpur / Velocity** network management suite. It replaces EssentialsX, LuckPerms, Citizens, AuctionHouse, Scoreboard/BossBar plugins, and WorldGuard spawn regions with a single zero-dependency jar covering **`/setup` server fleet & Nodeyard lifecycle/cloud deployment**, **real-time PostgreSQL `LISTEN/NOTIFY`**, **cross-server moderation & `/tickets`**, **native SQL `/home` / `/warp` / `/tpa` / `/back` / `/regions`**, **`/hud` Scoreboard & BossBar Studio**, **`/daily`, `/playtime`, `/trade`, `/ah` Auction House**, **`/worldsetup` & `/npc` Studio**, **`/myprofile` & cross-server Friends/Parties/Guilds**, **`/collectibles` & custom Lobby pets**, **`/chatmenu`**, **`/serverbio` & `/tablist`**, **Modrinth `/plugins` + 1-click self-updater**, **Staff `/2fa` & OP lock**, and an **authenticated HTTP API v1**.
 
 ---
 

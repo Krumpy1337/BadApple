@@ -87,18 +87,17 @@ commands:
     permission-message: §cYou do not have permission to teleport.
     allow-override: true
   tpa:
-    description: Request to teleport to a staff member
+    description: Request to teleport to a player
     usage: /tpa <player>
+  tpahere:
+    description: Request a player to teleport to you
+    usage: /tpahere <player>
   tpaccept:
     description: Accept a teleport request
     usage: /tpaccept
-    permission: badapple.tp
-    permission-message: "§cStaff only: you do not have permission to accept teleport requests."
   tpdeny:
     description: Deny a teleport request
     usage: /tpdeny
-    permission: badapple.tp
-    permission-message: "§cStaff only: you do not have permission to deny teleport requests."
   admin:
     description: Open the BadApple server admin portal GUI
     aliases: [badappleadmin, baadmin]
@@ -252,3 +251,69 @@ commands:
     description: Set or clear your own custom tablist name
     aliases: [mytabname, settabname]
     usage: /tabname [name|clear]
+  home:
+    description: Teleport to a saved home or open the Homes GUI
+    usage: /home [name]
+  homes:
+    description: Open your Homes GUI
+    usage: /homes
+  sethome:
+    description: Save a home at your current location
+    usage: /sethome [name]
+  delhome:
+    description: Delete a saved home
+    usage: /delhome <name>
+  warp:
+    description: Teleport to a server warp or open the Warps GUI
+    usage: /warp [name]
+  warps:
+    description: Open the Server Warps GUI
+    usage: /warps
+  setwarp:
+    description: Create a server warp at your location
+    usage: /setwarp <name>
+    permission: badapple.warp.admin
+  delwarp:
+    description: Delete a server warp
+    usage: /delwarp <name>
+    permission: badapple.warp.admin
+  back:
+    description: Return to your previous location or death spot
+    usage: /back
+  regions:
+    description: Open the Region Protection GUI (/worldsetup)
+    aliases: [region]
+    usage: /regions
+    permission: badapple.worldsetup
+  report:
+    description: Report a player to online staff across the network
+    usage: /report <player> <reason>
+  helpop:
+    description: Ask staff for help across the network
+    aliases: [askstaff]
+    usage: /helpop <message>
+  tickets:
+    description: Open the Staff Ticket Queue GUI
+    aliases: [reports, ticketqueue]
+    usage: /tickets
+    permission: badapple.tickets
+  hud:
+    description: Open the Scoreboard & BossBar HUD Studio
+    aliases: [scoreboard, bossbar]
+    usage: /hud
+    permission: badapple.hud
+  daily:
+    description: Open the 7-Day Daily Login Streak Calendar GUI
+    aliases: [dailyreward]
+    usage: /daily
+  playtime:
+    description: View your or another player's total playtime
+    aliases: [pt]
+    usage: /playtime [player]
+  trade:
+    description: Safely trade items and Coins with another player
+    usage: /trade <player>
+  ah:
+    description: Open the Cross-Server Auction House or sell an item
+    aliases: [auction, auctionhouse]
+    usage: /ah [sell <price>]

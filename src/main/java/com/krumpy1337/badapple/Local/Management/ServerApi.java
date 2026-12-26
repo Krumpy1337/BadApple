@@ -489,11 +489,33 @@ public final class ServerApi {
                 String playerName = requiredString(input, "player");
                 String track = requiredString(input, "track");
                 Player player = Bukkit.getPlayerExact(playerName);
-                if (player == null) throw new IllegalArgumentException("player_not_online");
-                if ("/v1/players/promote".equals(path)) groups.promotePlayer(player, track);
-                else groups.demotePlayer(player, track);
+                String resultGroup;
+                if (player != null) {
+                    if ("/v1/players/promote".equals(path)) groups.promotePlayer(player, track);
+                    else groups.demotePlayer(player, track);
+                    resultGroup = groups.getGroup(player);
+                } else {
+                    UUID targetUuid = null;
+                    String resolvedName = playerName;
+                    if (sqlStorage != null && sqlStorage.isEnabled()) {
+                        var stored = sqlStorage.findPlayerByName(playerName);
+                        if (stored != null) {
+                            targetUuid = stored.uuid();
+                            resolvedName = stored.name();
+                        }
+                    }
+                    if (targetUuid == null) {
+                        OfflinePlayer offline = Bukkit.getOfflinePlayerIfCached(playerName);
+                        if (offline == null) throw new IllegalArgumentException("player_not_found");
+                        targetUuid = offline.getUniqueId();
+                        if (offline.getName() != null) resolvedName = offline.getName();
+                    }
+                    resultGroup = "/v1/players/promote".equals(path)
+                            ? groups.promotePlayerByUuid(targetUuid, resolvedName, track)
+                            : groups.demotePlayerByUuid(targetUuid, resolvedName, track);
+                }
                 audit((path.endsWith("promote") ? "promoted " : "demoted ") + playerName + " on " + track);
-                yield mapOf("player", playerName, "track", track, "group", groups.getGroup(player));
+                yield mapOf("player", playerName, "track", track, "group", resultGroup);
             }
             case "/v1/players/mute" -> {
                 String playerName = requiredString(input, "player");
@@ -522,9 +544,16 @@ public final class ServerApi {
             case "/v1/players/kick" -> {
                 String playerName = requiredString(input, "player");
                 String reason = optionalString(input, "reason");
+                String finalReason = reason.isEmpty() ? "Kicked by an administrator." : reason;
                 Player online = Bukkit.getPlayerExact(playerName);
-                if (online == null) throw new IllegalArgumentException("player_not_online");
-                online.kickPlayer(reason.isEmpty() ? "§cKicked by an administrator." : reason);
+                if (online != null) {
+                    online.kick(net.kyori.adventure.text.Component.text(finalReason, net.kyori.adventure.text.format.NamedTextColor.RED));
+                } else if (sqlStorage != null && sqlStorage.isPostgres()) {
+                    sqlStorage.publishChat(ChatListener.resolveServerLabel(plugin), "moderation", playerName,
+                            "API", "API", "", "", "", "KICK|" + finalReason);
+                } else {
+                    throw new IllegalArgumentException("player_not_online");
+                }
                 audit("kicked " + playerName);
                 yield mapOf("player", playerName);
             }
@@ -585,19 +614,25 @@ public final class ServerApi {
                     }
                 }
 
-                Bukkit.getBanList(BanList.Type.NAME).addBan(resolvedName, "§c" + finalReason, expiresDate, "API");
+                Bukkit.getBanList(io.papermc.paper.ban.BanListType.PROFILE).addBan(
+                        Bukkit.createProfile(uuid, resolvedName), finalReason, expiresDate, "API");
                 groups.recordPunishment(uuid, resolvedName, "API", "BAN", finalReason, expiresAt);
                 if (online != null) {
-                    online.kickPlayer("§cBanned: §f" + finalReason);
+                    online.kick(net.kyori.adventure.text.Component.text("Banned: " + finalReason,
+                            net.kyori.adventure.text.format.NamedTextColor.RED));
+                } else if (sqlStorage != null && sqlStorage.isPostgres()) {
+                    sqlStorage.publishChat(ChatListener.resolveServerLabel(plugin), "moderation", resolvedName,
+                            "API", "API", "", "", "", "BAN|" + finalReason);
                 }
                 audit("banned " + resolvedName);
                 yield mapOf("player", resolvedName, "expiresAt", expiresAt);
             }
             case "/v1/players/unban" -> {
                 String playerName = requiredString(input, "player");
-                var banList = Bukkit.getBanList(BanList.Type.NAME);
-                if (banList.isBanned(playerName)) {
-                    banList.pardon(playerName);
+                var banList = Bukkit.getBanList(io.papermc.paper.ban.BanListType.PROFILE);
+                var profile = Bukkit.createProfile(playerName);
+                if (banList.isBanned(profile)) {
+                    banList.pardon(profile);
                 }
                 if (sqlStorage != null && sqlStorage.isEnabled()) {
                     sqlStorage.expireBanByName(playerName);

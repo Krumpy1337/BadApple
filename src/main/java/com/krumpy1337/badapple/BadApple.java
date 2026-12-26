@@ -2,6 +2,7 @@ package com.krumpy1337.badapple;
 
 import com.krumpy1337.badapple.Global.ChatListener;
 import com.krumpy1337.badapple.Global.EssentialsCommandBridge;
+import com.krumpy1337.badapple.Global.PendingInputRegistry;
 import com.krumpy1337.badapple.Local.Collectibles.CollectiblesManager;
 import com.krumpy1337.badapple.Local.Collectibles.PetCompanionManager;
 import com.krumpy1337.badapple.Local.Commands.AdminPortalCommand;
@@ -18,6 +19,8 @@ import com.krumpy1337.badapple.Local.Commands.FlyCommand;
 import com.krumpy1337.badapple.Local.Commands.GamemodeCommand;
 import com.krumpy1337.badapple.Local.Commands.GroupMenuCommand;
 import com.krumpy1337.badapple.Local.Commands.HelpCommand;
+import com.krumpy1337.badapple.Local.Commands.HomeWarpManager;
+import com.krumpy1337.badapple.Local.Commands.HudStudioCommand;
 import com.krumpy1337.badapple.Local.Commands.MyProfileCommand;
 import com.krumpy1337.badapple.Local.Commands.NicknameCommand;
 import com.krumpy1337.badapple.Local.Commands.PingCommand;
@@ -27,6 +30,7 @@ import com.krumpy1337.badapple.Local.Commands.PluginsMenuCommand;
 import com.krumpy1337.badapple.Local.Commands.PrivateMessageCommand;
 import com.krumpy1337.badapple.Local.Commands.PunishMenuCommand;
 import com.krumpy1337.badapple.Local.Commands.RankStoreMenu;
+import com.krumpy1337.badapple.Local.Commands.ReportTicketManager;
 import com.krumpy1337.badapple.Local.Commands.ServerBioCommand;
 import com.krumpy1337.badapple.Local.Commands.SetupCommand;
 import com.krumpy1337.badapple.Local.Commands.SpawnCommand;
@@ -43,6 +47,7 @@ import com.krumpy1337.badapple.Local.GUI.ServerSelector;
 import com.krumpy1337.badapple.Local.Hooks.PlaceholderApiHook;
 import com.krumpy1337.badapple.Local.Hooks.VaultHook;
 import com.krumpy1337.badapple.Local.Listeners.PlayerJoinListener;
+import com.krumpy1337.badapple.Local.Management.BadAppleUpdater;
 import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient;
 import com.krumpy1337.badapple.Local.Management.ProtocolPluginManager;
 import com.krumpy1337.badapple.Local.Management.ServerApi;
@@ -50,6 +55,7 @@ import com.krumpy1337.badapple.Local.Management.VerboseLogger;
 import com.krumpy1337.badapple.Local.NPC.NpcManager;
 import com.krumpy1337.badapple.Local.NPC.NpcStudioCommand;
 import com.krumpy1337.badapple.Local.NPC.QuestManager;
+import com.krumpy1337.badapple.Local.NPC.RegionProtectionManager;
 import com.krumpy1337.badapple.Local.NPC.SetupModeManager;
 import com.krumpy1337.badapple.Local.NPC.ShopManager;
 import com.krumpy1337.badapple.Local.Permissions.GroupConfig;
@@ -60,9 +66,12 @@ import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
 import com.krumpy1337.badapple.Local.PreGeneration.ChunkMenuCommand;
 import com.krumpy1337.badapple.Local.PreGeneration.ChunkPreGenerationManager;
 import com.krumpy1337.badapple.Local.Social.AchievementManager;
+import com.krumpy1337.badapple.Local.Social.AuctionHouseManager;
+import com.krumpy1337.badapple.Local.Social.DailyPlaytimeManager;
 import com.krumpy1337.badapple.Local.Social.FriendManager;
 import com.krumpy1337.badapple.Local.Social.GuildManager;
 import com.krumpy1337.badapple.Local.Social.PartyManager;
+import com.krumpy1337.badapple.Local.Social.TradeManager;
 import com.krumpy1337.badapple.Local.Storage.SqlStorage;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandExecutor;
@@ -85,6 +94,8 @@ public final class BadApple extends JavaPlugin {
     private NpcManager npcManager;
     private ServerBioCommand serverBioCommand;
     private TablistMenuCommand tablistMenuCommand;
+    private HudStudioCommand hudStudioCommand;
+    private DailyPlaytimeManager dailyPlaytimeManager;
     private PetCompanionManager petCompanionManager;
     private CollectiblesManager collectiblesManager;
     private long serverStartedAt;
@@ -171,35 +182,27 @@ public final class BadApple extends JavaPlugin {
         GroupManager groupManager = new GroupManager();
         VanillaOpManager.init(this, sqlStorage, groupManager);
         if (sqlStorage.isPostgres()) {
-            long intervalTicks = Math.max(5L, getConfig().getLong("storage.sync-interval-seconds", 10L)) * 20L;
-            Bukkit.getScheduler().runTaskTimerAsynchronously(this, () -> {
-                boolean groupsChanged = GroupConfig.syncFromStorage();
-                boolean playersChanged = groupManager.syncOnlinePlayersFromStorage();
-                if (groupsChanged || playersChanged) {
-                    VerboseLogger.log("SQL", "Synced remote SQL changes (groupsChanged=" + groupsChanged + ", playersChanged=" + playersChanged + ")");
-                    Bukkit.getScheduler().runTask(this, groupManager::refreshOnlineMembers);
-                }
-                String remoteTwoFa = sqlStorage.getSetting("staff_2fa_enabled");
+            long intervalTicks = Math.max(10L, getConfig().getLong("storage.sync-interval-seconds", 20L)) * 20L;
+            Runnable batchedSettingsSync = () -> {
+                java.util.Map<String, String> allSettings = sqlStorage.loadAllSettings();
+                String remoteTwoFa = allSettings.get("staff_2fa_enabled");
                 if (remoteTwoFa != null) {
                     boolean remoteVal = Boolean.parseBoolean(remoteTwoFa);
                     if (remoteVal != getConfig().getBoolean("security.staff-2fa-enabled", false)) {
                         Bukkit.getScheduler().runTask(this, () -> StaffTwoFactorManager.setFeatureEnabled(remoteVal));
                     }
                 }
-                String remoteOpAllowed = sqlStorage.getSetting("allow_vanilla_op");
+                String remoteOpAllowed = allSettings.get("allow_vanilla_op");
                 if (remoteOpAllowed != null) {
                     boolean remoteVal = Boolean.parseBoolean(remoteOpAllowed);
                     if (remoteVal != getConfig().getBoolean("security.allow-vanilla-op", false)) {
                         Bukkit.getScheduler().runTask(this, () -> VanillaOpManager.setVanillaOpAllowed(remoteVal));
                     }
                 }
-                if (serverBioCommand != null) {
-                    serverBioCommand.syncFromSql();
-                }
-                if (tablistMenuCommand != null) {
-                    tablistMenuCommand.syncFromSql();
-                }
-                String remoteCrossChat = sqlStorage.getSetting("cross_server_chat");
+                if (serverBioCommand != null) serverBioCommand.syncFromSql();
+                if (tablistMenuCommand != null) tablistMenuCommand.syncFromSql();
+                if (hudStudioCommand != null) hudStudioCommand.syncFromSql(allSettings);
+                String remoteCrossChat = allSettings.get("cross_server_chat");
                 if (remoteCrossChat != null) {
                     boolean remoteVal = Boolean.parseBoolean(remoteCrossChat);
                     if (remoteVal != getConfig().getBoolean("chat.cross-server", false)) {
@@ -209,7 +212,7 @@ public final class BadApple extends JavaPlugin {
                         });
                     }
                 }
-                String remoteMaint = sqlStorage.getSetting("maintenance_enabled");
+                String remoteMaint = allSettings.get("maintenance_enabled");
                 if (remoteMaint != null) {
                     boolean remoteVal = Boolean.parseBoolean(remoteMaint);
                     if (remoteVal != getConfig().getBoolean("maintenance.enabled", false)) {
@@ -219,7 +222,7 @@ public final class BadApple extends JavaPlugin {
                         });
                     }
                 }
-                String remoteChatMuted = sqlStorage.getSetting("chat_muted");
+                String remoteChatMuted = allSettings.get("chat_muted");
                 if (remoteChatMuted != null) {
                     boolean remoteVal = Boolean.parseBoolean(remoteChatMuted);
                     if (remoteVal != getConfig().getBoolean("chat.muted", false)) {
@@ -229,7 +232,7 @@ public final class BadApple extends JavaPlugin {
                         });
                     }
                 }
-                String remoteSlowmode = sqlStorage.getSetting("chat_slowmode_seconds");
+                String remoteSlowmode = allSettings.get("chat_slowmode_seconds");
                 if (remoteSlowmode != null) {
                     try {
                         int remoteVal = Math.max(0, Math.min(300, Integer.parseInt(remoteSlowmode.trim())));
@@ -241,6 +244,16 @@ public final class BadApple extends JavaPlugin {
                         }
                     } catch (NumberFormatException ignored) { }
                 }
+            };
+
+            Bukkit.getScheduler().runTaskTimerAsynchronously(this, () -> {
+                boolean groupsChanged = GroupConfig.syncFromStorage();
+                boolean playersChanged = groupManager.syncOnlinePlayersFromStorage();
+                if (groupsChanged || playersChanged) {
+                    VerboseLogger.log("SQL", "Synced remote SQL changes (groupsChanged=" + groupsChanged + ", playersChanged=" + playersChanged + ")");
+                    Bukkit.getScheduler().runTask(this, groupManager::refreshOnlineMembers);
+                }
+                batchedSettingsSync.run();
             }, intervalTicks, intervalTicks);
         }
 
@@ -273,14 +286,19 @@ public final class BadApple extends JavaPlugin {
 
         CosmeticsCommand cosmeticsCommand = new CosmeticsCommand(groupManager);
         GroupMenuCommand groupMenuCommand = new GroupMenuCommand(groupManager, cosmeticsCommand);
-        PunishMenuCommand punishMenuCommand = new PunishMenuCommand(groupManager, groupMenuCommand);
+        PunishMenuCommand punishMenuCommand = new PunishMenuCommand(this, sqlStorage, groupManager, groupMenuCommand);
         TpCommand tpCommand = new TpCommand();
+        HomeWarpManager homeWarpManager = new HomeWarpManager(this, sqlStorage, groupManager);
+        tpCommand.setHomeWarpManager(homeWarpManager);
         ChunkMenuCommand chunkMenuCommand = new ChunkMenuCommand(this, chunkPreGenerationManager);
         ProtocolPluginManager protocolManager = new ProtocolPluginManager(this);
         AdminPortalCommand adminPortalCommand = new AdminPortalCommand(
                 this, groupManager, serverApi, sqlStorage, protocolManager,
                 groupMenuCommand, punishMenuCommand, chunkMenuCommand, tpCommand, cosmeticsCommand);
+        BadAppleUpdater badAppleUpdater = new BadAppleUpdater(this, sqlStorage);
         PluginsMenuCommand pluginsMenuCommand = new PluginsMenuCommand(this, groupManager, adminPortalCommand);
+        pluginsMenuCommand.setUpdater(badAppleUpdater);
+        badAppleUpdater.checkForUpdatesAsync(false);
         DevMenuCommand devMenuCommand = new DevMenuCommand(
                 this, groupManager, sqlStorage, serverApi, adminPortalCommand, pluginsMenuCommand);
         PlayerPreferencesMenu preferencesMenu = new PlayerPreferencesMenu(this, groupManager);
@@ -291,6 +309,8 @@ public final class BadApple extends JavaPlugin {
         QuestManager questManager = new QuestManager(this, groupManager, sqlStorage);
         questManager.setShopManager(shopManager);
         setupModeManager = new SetupModeManager(this, groupManager);
+        RegionProtectionManager regionManager = new RegionProtectionManager(this, groupManager);
+        setupModeManager.setRegionManager(regionManager);
         npcManager = new NpcManager(this, shopManager, questManager, setupModeManager);
         NpcStudioCommand npcStudioCommand = new NpcStudioCommand(this, groupManager, npcManager, shopManager, questManager, setupModeManager);
         npcManager.setStudioCommand(npcStudioCommand);
@@ -298,9 +318,13 @@ public final class BadApple extends JavaPlugin {
         serverBioCommand = new ServerBioCommand(this, groupManager, sqlStorage, adminPortalCommand);
         serverBioCommand.applyConfiguredMaxPlayersOnStartup();
         tablistMenuCommand = new TablistMenuCommand(this, groupManager, sqlStorage);
+        hudStudioCommand = new HudStudioCommand(this, groupManager, sqlStorage);
         preferencesMenu.setTablistMenu(tablistMenuCommand);
+        preferencesMenu.setHudStudio(hudStudioCommand);
         adminPortalCommand.setSubMenus(pluginsMenuCommand, devMenuCommand, playerJoinListener, chatMenuCommand, npcStudioCommand, setupModeManager, serverBioCommand, tablistMenuCommand);
-        PlayerProfileMenu playerProfileMenu = new PlayerProfileMenu(groupManager, groupMenuCommand, punishMenuCommand);
+        PlayerProfileMenu playerProfileMenu = new PlayerProfileMenu(this, sqlStorage, groupManager, groupMenuCommand, punishMenuCommand);
+        ReportTicketManager reportTicketManager = new ReportTicketManager(this, sqlStorage, groupManager, playerProfileMenu, punishMenuCommand);
+        adminPortalCommand.setExtraMenus(hudStudioCommand, reportTicketManager);
         PingCommand pingCommand = new PingCommand(groupManager);
         StaffChatCommand staffChatCommand = new StaffChatCommand(this, sqlStorage, groupManager);
         PrivateMessageCommand pmCommand = new PrivateMessageCommand(this, sqlStorage, groupManager);
@@ -328,6 +352,48 @@ public final class BadApple extends JavaPlugin {
                 friendManager, partyManager, guildManager, achievementManager);
         chatListener.setSocialHooks(collectiblesManager, myProfileCommand, friendManager, partyManager, guildManager);
 
+        dailyPlaytimeManager = new DailyPlaytimeManager(this, groupManager);
+        TradeManager tradeManager = new TradeManager(this, groupManager);
+        AuctionHouseManager auctionHouseManager = new AuctionHouseManager(this, sqlStorage, groupManager);
+        chatListener.setSystemHooks(reportTicketManager, badAppleUpdater, auctionHouseManager);
+
+        PendingInputRegistry.clear();
+        PendingInputRegistry.register(punishMenuCommand::hasPendingInput);
+        PendingInputRegistry.register(reportTicketManager::hasPendingInput);
+        PendingInputRegistry.register(regionManager::hasPendingInput);
+        PendingInputRegistry.register(hudStudioCommand::hasPendingInput);
+
+        if (sqlStorage.isEnabled()) {
+            ServerSelector.reloadSharedEntries(sqlStorage);
+        }
+        if (sqlStorage.isPostgres()) {
+            sqlStorage.setNotifyListener((eventType, payload) -> {
+                switch (eventType) {
+                    case "chat", "moderation", "ticket", "system" -> chatListener.pollIncomingNow();
+                    case "groups" -> Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                        if (GroupConfig.syncFromStorage()) Bukkit.getScheduler().runTask(this, groupManager::refreshOnlineMembers);
+                    });
+                    case "player" -> Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                        if (groupManager.syncOnlinePlayersFromStorage()) Bukkit.getScheduler().runTask(this, groupManager::refreshOnlineMembers);
+                    });
+                    case "settings" -> Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                        if (serverBioCommand != null) serverBioCommand.syncFromSql();
+                        if (tablistMenuCommand != null) tablistMenuCommand.syncFromSql();
+                        if (hudStudioCommand != null) hudStudioCommand.syncFromSql(sqlStorage.loadAllSettings());
+                    });
+                    case "template" -> Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                        if ("shop".equalsIgnoreCase(payload)) shopManager.reloadFromSql();
+                        else if ("quest".equalsIgnoreCase(payload)) questManager.reloadFromSql();
+                        else if ("selector".equalsIgnoreCase(payload)) ServerSelector.reloadSharedEntries(sqlStorage);
+                    });
+                    case "warps" -> homeWarpManager.reloadWarpsAsync();
+                    default -> { }
+                }
+            });
+        }
+
+        Bukkit.getScheduler().runTaskTimer(this, groupManager::checkTimedExpirations, 600L, 600L);
+
         HelpCommand helpCommand = new HelpCommand(this);
         registerCommand("group", new BadAppleCommand());
         registerCommand("groupmenu", groupMenuCommand);
@@ -344,8 +410,27 @@ public final class BadApple extends JavaPlugin {
         registerCommand("cosmetics", cosmeticsCommand);
         registerCommand("tp", tpCommand);
         registerCommand("tpa", tpCommand);
+        registerCommand("tpahere", tpCommand);
         registerCommand("tpaccept", tpCommand);
         registerCommand("tpdeny", tpCommand);
+        registerCommand("home", homeWarpManager);
+        registerCommand("homes", homeWarpManager);
+        registerCommand("sethome", homeWarpManager);
+        registerCommand("delhome", homeWarpManager);
+        registerCommand("warp", homeWarpManager);
+        registerCommand("warps", homeWarpManager);
+        registerCommand("setwarp", homeWarpManager);
+        registerCommand("delwarp", homeWarpManager);
+        registerCommand("back", homeWarpManager);
+        registerCommand("regions", regionManager);
+        registerCommand("report", reportTicketManager);
+        registerCommand("helpop", reportTicketManager);
+        registerCommand("tickets", reportTicketManager);
+        registerCommand("hud", hudStudioCommand);
+        registerCommand("daily", dailyPlaytimeManager);
+        registerCommand("playtime", dailyPlaytimeManager);
+        registerCommand("trade", tradeManager);
+        registerCommand("ah", auctionHouseManager);
         registerCommand("admin", adminPortalCommand);
         registerCommand("badapple", new BadAppleAdminCommand(this, groupManager, adminPortalCommand));
         registerCommand("dev", devMenuCommand);
@@ -363,6 +448,7 @@ public final class BadApple extends JavaPlugin {
         registerCommand("setspawn", spawnCommand);
         registerCommand("chatmenu", chatMenuCommand);
         SetupCommand setupCommand = new SetupCommand(this, groupManager, sqlStorage, nodeyardClient, playerJoinListener);
+        PendingInputRegistry.register(setupCommand::hasPendingInput);
         playerJoinListener.setSetupCommand(setupCommand);
         adminPortalCommand.setSetupCommand(setupCommand);
         registerCommand("worldsetup", setupModeManager);
@@ -434,12 +520,21 @@ public final class BadApple extends JavaPlugin {
         pm.registerEvents(guildManager, this);
         pm.registerEvents(myProfileCommand, this);
         pm.registerEvents(tablistMenuCommand, this);
+        pm.registerEvents(homeWarpManager, this);
+        pm.registerEvents(regionManager, this);
+        pm.registerEvents(reportTicketManager, this);
+        pm.registerEvents(hudStudioCommand, this);
+        pm.registerEvents(dailyPlaytimeManager, this);
+        pm.registerEvents(tradeManager, this);
+        pm.registerEvents(auctionHouseManager, this);
         pm.registerEvents(new MenuNavigation(), this);
         tablistMenuCommand.startRefreshTask();
+        hudStudioCommand.start();
+        dailyPlaytimeManager.start();
         petCompanionManager.start();
         collectiblesManager.start();
         chatListener.startCrossServerPoller();
-        pm.registerEvents(new EssentialsCommandBridge(), this);
+        pm.registerEvents(new EssentialsCommandBridge(pmCommand), this);
         npcManager.loadAndSpawnAll();
         BedrockLoginListener.logStartupStatus(this);
 
@@ -456,6 +551,8 @@ public final class BadApple extends JavaPlugin {
         OpStateManager.restoreAllOnline();
         if (collectiblesManager != null) collectiblesManager.shutdown();
         if (tablistMenuCommand != null) tablistMenuCommand.shutdown();
+        if (hudStudioCommand != null) hudStudioCommand.shutdown();
+        if (dailyPlaytimeManager != null) dailyPlaytimeManager.shutdown();
         if (petCompanionManager != null) petCompanionManager.shutdown();
         if (setupModeManager != null) setupModeManager.shutdownAll();
         if (npcManager != null) npcManager.shutdown();

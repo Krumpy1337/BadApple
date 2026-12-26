@@ -1,11 +1,14 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
 import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import com.krumpy1337.badapple.Local.Permissions.VanishManager;
+import com.krumpy1337.badapple.Local.Storage.SqlStorage;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -19,21 +22,31 @@ import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
-import org.bukkit.inventory.ItemStack;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
 
 /**
- * Staff-only player profile GUI triggered by right-clicking a player or running /profile <player>.
+ * Staff-only player profile GUI triggered by right-clicking a player or running /profile <player> (supports offline & cross-server).
  */
 public final class PlayerProfileMenu implements CommandExecutor, Listener, TabCompleter {
+    private final BadApple plugin;
+    private final SqlStorage sqlStorage;
     private final GroupManager groupManager;
     private final GroupMenuCommand groupMenuCommand;
     private final PunishMenuCommand punishMenuCommand;
 
-    public PlayerProfileMenu(GroupManager groupManager, GroupMenuCommand groupMenuCommand, PunishMenuCommand punishMenuCommand) {
+    public PlayerProfileMenu(BadApple plugin, SqlStorage sqlStorage, GroupManager groupManager,
+                             GroupMenuCommand groupMenuCommand, PunishMenuCommand punishMenuCommand) {
+        this.plugin = plugin;
+        this.sqlStorage = sqlStorage;
         this.groupManager = groupManager;
         this.groupMenuCommand = groupMenuCommand;
         this.punishMenuCommand = punishMenuCommand;
@@ -53,13 +66,8 @@ public final class PlayerProfileMenu implements CommandExecutor, Listener, TabCo
             staff.sendMessage("§cUsage: /profile <player>");
             return true;
         }
-        Player target = Bukkit.getPlayerExact(args[0]);
-        if (target == null) {
-            staff.sendMessage("§cPlayer not found or not online.");
-            return true;
-        }
         MenuNavigation.reset(staff);
-        openProfile(staff, target);
+        openProfileByName(staff, args[0]);
         return true;
     }
 
@@ -77,8 +85,49 @@ public final class PlayerProfileMenu implements CommandExecutor, Listener, TabCo
         openProfile(staff, target);
     }
 
+    public void openProfileByName(Player staff, String targetName) {
+        Player local = Bukkit.getPlayerExact(targetName);
+        if (local != null) {
+            openProfile(staff, local);
+            return;
+        }
+        if (sqlStorage != null && sqlStorage.isEnabled()) {
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                SqlStorage.StoredPlayer stored = sqlStorage.findPlayerByName(targetName);
+                SqlStorage.PresenceRecord pres = stored != null ? sqlStorage.getPresence(stored.uuid()) : null;
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (!staff.isOnline()) return;
+                    if (stored == null) {
+                        OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(targetName);
+                        if (cached == null) {
+                            staff.sendMessage("§cPlayer '" + targetName + "' not found.");
+                            return;
+                        }
+                        String name = cached.getName() != null ? cached.getName() : targetName;
+                        openOfflineProfile(staff, cached.getUniqueId(), name,
+                                groupManager.getGroupByUuid(cached.getUniqueId(), name), 0, false, false, "");
+                    } else {
+                        boolean netOnline = pres != null && pres.online() && (System.currentTimeMillis() - pres.updatedAt()) <= 90_000L;
+                        openOfflineProfile(staff, stored.uuid(), stored.name(), stored.group(),
+                                stored.coins(), stored.muted(), stored.flyEnabled(),
+                                netOnline ? pres.serverName() : "");
+                    }
+                });
+            });
+            return;
+        }
+        OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(targetName);
+        if (cached == null) {
+            staff.sendMessage("§cPlayer not found or not online.");
+            return;
+        }
+        String name = cached.getName() != null ? cached.getName() : targetName;
+        openOfflineProfile(staff, cached.getUniqueId(), name,
+                groupManager.getGroupByUuid(cached.getUniqueId(), name), 0, false, false, "");
+    }
+
     public void openProfile(Player staff, Player target) {
-        Inventory inv = Bukkit.createInventory(new ProfileHolder(target.getName()), 27, "§8Profile: " + target.getName());
+        Inventory inv = Bukkit.createInventory(new ProfileHolder(target.getName(), ""), 27, "§8Profile: " + target.getName());
         GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
 
         String group = groupManager.getGroup(target);
@@ -86,7 +135,7 @@ public final class PlayerProfileMenu implements CommandExecutor, Listener, TabCo
         boolean vanished = VanishManager.isVanished(target);
         boolean fly = target.getAllowFlight();
 
-        inv.setItem(4, GuiItemFactory.createPlayerHead(target.getName(), "§b" + target.getName(), List.of(
+        inv.setItem(4, GuiItemFactory.createPlayerHead(target.getName(), "§b" + target.getName() + " §a(Online Here)", List.of(
                 "§7UUID: §8" + target.getUniqueId(),
                 "§7Group: §f" + group + " §7| Coins: §a" + groupManager.getCoins(target),
                 "§7Ping: §f" + target.getPing() + "ms §7| World: §f" + target.getWorld().getName(),
@@ -115,6 +164,47 @@ public final class PlayerProfileMenu implements CommandExecutor, Listener, TabCo
         staff.openInventory(inv);
     }
 
+    private void openOfflineProfile(Player staff, UUID uuid, String targetName, String group,
+                                    int coins, boolean muted, boolean fly, String remoteServer) {
+        boolean remoteOnline = remoteServer != null && !remoteServer.isBlank();
+        Inventory inv = Bukkit.createInventory(new ProfileHolder(targetName, remoteServer == null ? "" : remoteServer),
+                27, "§8Profile: " + targetName);
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        inv.setItem(4, GuiItemFactory.createPlayerHead(targetName,
+                (remoteOnline ? "§b" : "§7") + targetName + (remoteOnline ? " §b(On " + remoteServer + ")" : " §7(Offline)"),
+                List.of(
+                        "§7UUID: §8" + uuid,
+                        "§7Group: §f" + group + " §7| Coins: §a" + coins,
+                        "§7Muted: " + (muted ? "§cYes" : "§aNo") + " §7| Fly: " + (fly ? "§aON" : "§7OFF")
+                )));
+
+        inv.setItem(10, GuiItemFactory.createItem(Material.NAME_TAG, "§aGroup & Ranks",
+                Collections.singletonList("§eManage " + targetName + "'s group, suffix & perms.")));
+        inv.setItem(11, GuiItemFactory.createItem(Material.IRON_AXE, "§cPunish & History",
+                Collections.singletonList("§eKick, temp-ban, temp-mute, or view history.")));
+        inv.setItem(12, GuiItemFactory.createItem(Material.BARRIER, "§7Inspect Inventory",
+                Collections.singletonList("§cLocal-only: player is not on this server.")));
+        inv.setItem(13, GuiItemFactory.createItem(Material.BARRIER, "§7Inspect Ender Chest",
+                Collections.singletonList("§cLocal-only: player is not on this server.")));
+        inv.setItem(14, GuiItemFactory.createItem(Material.BARRIER, "§7Fly Toggle",
+                Collections.singletonList("§cLocal-only: player is not on this server.")));
+        inv.setItem(15, GuiItemFactory.createItem(Material.BARRIER, "§7Heal & Feed",
+                Collections.singletonList("§cLocal-only: player is not on this server.")));
+        if (remoteOnline && plugin.isVelocityProxy()) {
+            inv.setItem(16, GuiItemFactory.createItem(Material.RECOVERY_COMPASS, "§bJump to " + remoteServer,
+                    Collections.singletonList("§eClick to switch to §f" + remoteServer + " §evia Velocity.")));
+        } else {
+            inv.setItem(16, GuiItemFactory.createItem(Material.BARRIER, "§7Summon Here",
+                    Collections.singletonList("§cPlayer is offline.")));
+        }
+
+        MenuNavigation.placeBackButton(inv, 21, staff);
+        inv.setItem(22, GuiItemFactory.createCloseButton());
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        staff.openInventory(inv);
+    }
+
     @EventHandler
     public void onInventoryClick(InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player staff)) return;
@@ -128,20 +218,40 @@ public final class PlayerProfileMenu implements CommandExecutor, Listener, TabCo
         int slot = event.getSlot();
         if (slot == 22) { staff.closeInventory(); return; }
 
+        if (slot == 10) {
+            MenuNavigation.navigate(staff, "Profile: " + holder.targetName,
+                    () -> openProfileByName(staff, holder.targetName),
+                    () -> groupMenuCommand.openPlayerActionMenuExternal(staff, holder.targetName));
+            return;
+        }
+        if (slot == 11) {
+            MenuNavigation.navigate(staff, "Profile: " + holder.targetName,
+                    () -> openProfileByName(staff, holder.targetName),
+                    () -> punishMenuCommand.openActionMenuExternal(staff, holder.targetName));
+            return;
+        }
+
         Player target = Bukkit.getPlayerExact(holder.targetName);
         if (target == null) {
-            staff.sendMessage("§cPlayer is no longer online.");
-            staff.closeInventory();
+            if (slot == 16 && !holder.remoteServer.isBlank() && plugin.isVelocityProxy()) {
+                staff.closeInventory();
+                try {
+                    ByteArrayOutputStream b = new ByteArrayOutputStream();
+                    DataOutputStream out = new DataOutputStream(b);
+                    out.writeUTF("Connect");
+                    out.writeUTF(holder.remoteServer.toLowerCase(Locale.ROOT));
+                    staff.sendPluginMessage(plugin, "BungeeCord", b.toByteArray());
+                    staff.sendMessage("§aConnecting you to §e" + holder.remoteServer + "§a...");
+                } catch (Exception ex) {
+                    staff.sendMessage("§cCould not connect to " + holder.remoteServer + ".");
+                }
+            } else {
+                staff.sendMessage("§cThat action requires the player to be online on this server.");
+            }
             return;
         }
 
         switch (slot) {
-            case 10 -> MenuNavigation.navigate(staff, "Profile: " + target.getName(),
-                    () -> openProfile(staff, target),
-                    () -> groupMenuCommand.openPlayerActionMenuExternal(staff, target.getName()));
-            case 11 -> MenuNavigation.navigate(staff, "Profile: " + target.getName(),
-                    () -> openProfile(staff, target),
-                    () -> punishMenuCommand.openActionMenuExternal(staff, target.getName()));
             case 12 -> staff.openInventory(target.getInventory());
             case 13 -> staff.openInventory(target.getEnderChest());
             case 14 -> {
@@ -172,18 +282,26 @@ public final class PlayerProfileMenu implements CommandExecutor, Listener, TabCo
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length != 1) return Collections.emptyList();
-        List<String> matches = new ArrayList<>();
+        String prefix = args[0].toLowerCase(Locale.ROOT);
+        Set<String> matches = new LinkedHashSet<>();
         for (Player p : Bukkit.getOnlinePlayers()) {
-            if (p.getName().toLowerCase().startsWith(args[0].toLowerCase())) matches.add(p.getName());
+            if (p.getName().toLowerCase(Locale.ROOT).startsWith(prefix)) matches.add(p.getName());
         }
-        return matches;
+        if (sqlStorage != null && sqlStorage.isEnabled()) {
+            for (var rec : sqlStorage.listKnownPlayers(prefix, 25)) {
+                if (rec.name().toLowerCase(Locale.ROOT).startsWith(prefix)) matches.add(rec.name());
+            }
+        }
+        return new ArrayList<>(matches);
     }
 
     private static final class ProfileHolder implements InventoryHolder {
         private final String targetName;
+        private final String remoteServer;
 
-        private ProfileHolder(String targetName) {
+        private ProfileHolder(String targetName, String remoteServer) {
             this.targetName = targetName;
+            this.remoteServer = remoteServer;
         }
 
         @Override
