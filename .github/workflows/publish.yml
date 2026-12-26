@@ -62,7 +62,8 @@ jobs:
               data = json.load(f)
           tag = os.environ.get("EVENT_TAG") or os.environ.get("INPUT_TAG") or ""
           ver = tag.lstrip("v")
-          name = (data.get("name") or f"BadApple {ver}").strip()
+          raw_name = (data.get("name") or f"BadApple v{ver}").strip()
+          name = raw_name if len(raw_name) <= 64 else f"BadApple v{ver}"
           body = (data.get("body") or f"Release {tag}").strip()
           with open("release-notes.md", "w", encoding="utf-8") as out:
               out.write(body + "\n")
