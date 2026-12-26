@@ -59,16 +59,9 @@ All Modrinth media assets are ready in `assets/`:
 
 ---
 
-## 3. Initial Modrinth Upload (3 Steps)
+## 3. Automated GitHub Release -> Modrinth Publishing
 
-1. **Create the Modrinth Project:**
-   - Go to [modrinth.com/dashboard/projects](https://modrinth.com/dashboard/projects) → **Create a project**.
-   - Choose a license on Modrinth (e.g., `MIT`, `GPL-3.0`, or `All Rights Reserved`).
-   - Upload `BadApple-2.0.0.jar` from your [GitHub Release v2.0.0](https://github.com/Krumpy1337/BadApple/releases/tag/v2.0.0) and submit it for Modrinth's initial moderation review.
-2. **Create a Modrinth Personal Access Token:**
-   - In Modrinth **Account Settings → Personal Access Tokens**, generate a token (`mrp_...`) with `CREATE_VERSION` scope.
-3. **Add GitHub Repository Secrets:**
-   - In `github.com/Krumpy1337/BadApple` → **Settings → Secrets and variables → Actions**, add:
-     - `MODRINTH_TOKEN`: your `mrp_...` token
-     - `MODRINTH_PROJECT_ID`: your Modrinth project ID (from the project's sidebar)
-   - From then on, every new GitHub Release (`Release → Publish`) will automatically build with Java 25 and publish the jar to Modrinth via [`.github/workflows/publish.yml`](../.github/workflows/publish.yml).
+Modrinth auto-publishing is configured on [Krumpy1337/BadApple](https://github.com/Krumpy1337/BadApple) (`MODRINTH_PROJECT_ID`: `WBjuXEVa`, `MODRINTH_TOKEN` stored in GitHub Actions Secrets):
+
+1. Every time a new **GitHub Release** is published, [`.github/workflows/publish.yml`](../.github/workflows/publish.yml) downloads the attached `.jar` asset (or builds `target/BadApple-*.jar` with Java 25 & Maven) and publishes it to [Modrinth](https://modrinth.com/plugin/badapple-krumpy1337) with the GitHub Release title, version tag, and changelog.
+2. You can also trigger **Actions -> Build & Publish BadApple -> Run workflow** with an existing `release_tag` (e.g. `v2.0.0`) to re-sync a release to Modrinth on demand.

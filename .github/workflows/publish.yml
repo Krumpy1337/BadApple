@@ -7,6 +7,12 @@ on:
     branches: [ master ]
   release:
     types: [ published ]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional existing GitHub release tag (e.g. v2.0.0) to sync to Modrinth'
+        required: false
+        type: string
 
 jobs:
   build:
@@ -31,19 +37,72 @@ jobs:
           name: BadApple-jar
           path: target/BadApple-*.jar
 
+      - name: Prepare Release JAR & Metadata
+        id: prep
+        if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          TAG="${EVENT_TAG:-$INPUT_TAG}"
+          mkdir -p release-jar
+          gh release download "$TAG" -p "*.jar" -D release-jar --clobber || true
+          rm -f release-jar/original-*.jar
+          if ! ls release-jar/*.jar >/dev/null 2>&1; then
+            cp target/BadApple-*.jar release-jar/
+          fi
+          rm -f release-jar/original-*.jar
+
+          gh release view "$TAG" --json name,body > release.json
+          python3 - << 'PY'
+          import json, os
+          with open("release.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          tag = os.environ.get("EVENT_TAG") or os.environ.get("INPUT_TAG") or ""
+          ver = tag.lstrip("v")
+          name = (data.get("name") or f"BadApple {ver}").strip()
+          body = (data.get("body") or f"Release {tag}").strip()
+          with open("release-notes.md", "w", encoding="utf-8") as out:
+              out.write(body + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as gh_out:
+              gh_out.write(f"version={ver}\n")
+              gh_out.write(f"name={name}\n")
+          PY
+
       - name: Publish to Modrinth
-        if: github.event_name == 'release' && secrets.MODRINTH_TOKEN != '' && secrets.MODRINTH_PROJECT_ID != ''
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+          MODRINTH_PROJECT_ID: ${{ secrets.MODRINTH_PROJECT_ID }}
+        if: (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')) && env.MODRINTH_TOKEN != '' && env.MODRINTH_PROJECT_ID != ''
         uses: Kir-Antipov/mc-publish@v3.3
         with:
           modrinth-id: ${{ secrets.MODRINTH_PROJECT_ID }}
           modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
-          files: target/BadApple-*.jar
+          files: release-jar/*.jar
+          name: ${{ steps.prep.outputs.name }}
+          version: ${{ steps.prep.outputs.version }}
+          changelog-file: release-notes.md
           loaders: |
             paper
             purpur
             spigot
+            bukkit
           game-versions: |
             26.4.1
+            1.21.11
+            1.21.10
+            1.21.9
+            1.21.8
+            1.21.7
+            1.21.6
+            1.21.5
+            1.21.4
+            1.21.3
+            1.21.2
+            1.21.1
+            1.21
           dependencies: |
             vault(optional)
             placeholderapi(optional)

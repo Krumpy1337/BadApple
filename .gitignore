@@ -111,3 +111,12 @@ buildNumber.properties
 
 # Common working directory
 run/
+
+# Local secrets & environment variables
+.env
+.env.*
+!.env.example
+
+# Local tooling
+.github/modernize/
+apache-maven-*/
