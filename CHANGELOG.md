@@ -2,6 +2,17 @@
 
 All notable changes to **BadApple** are documented in this file.
 
+## [2.3.0] - 2026-12-27
+
+### Added
+- **Full EssentialsX, EssentialsXSpawn & Chunky Replacement:**
+  - **Automatic EssentialsX Migrator (`EssentialsMigrator`):** One-time auto-import on boot (plus `/badapple migrate-essentials [force]`) from `plugins/Essentials/` (`spawn.yml`, `warps/*.yml`, `userdata/*.yml` homes & balances) into BadApple's `config.yml` and SQL storage.
+  - **Spawn Lifecycle (`SpawnCommand`):** Added `PlayerRespawnEvent` (respecting beds/anchors unless overridden), first-join spawn placement, `/back` tracking, and `/spawn <player>`.
+  - **Player Utilities (`PlayerUtilityCommand`):** `/list` (`/who`, `/online`), `/rules`, `/afk` (auto-clear on block move/chat), `/ignore` (enforced in chat & PMs), `/tpr` (`/rtp`, `/wild`), portable stations (`/workbench`, `/anvil`, `/grindstone`, `/smithingtable`, `/stonecutter`, `/cartographytable`, `/loom`), `/enderchest`, `/hat`, `/ptime`, `/pweather`, `/feed`, `/heal`, `/near`, and `/dispose`.
+  - **Cross-Server Kits (`KitManager`):** `/kit` 54-slot GUI, `/kits`, `/createkit <name> [cooldownSec]`, and `/delkit <name>` with Postgres `template:kit` `LISTEN/NOTIFY` sync and persistent per-player cooldowns.
+  - **Staff & World Utilities (`StaffUtilityCommand`, `GamemodeCommand`, `TpCommand`):** `/gmc`, `/gms`, `/gma`, `/gmsp`, `/tphere`, `/invsee`, `/seen`, `/whois`, `/socialspy` (local + cross-server PMs), `/god`, `/speed`, `/day`, `/night`, `/sun`, and `/rain`.
+- **Clean Native Permissions:** Removed all legacy `essentials.*` and `chunky.*` permission nodes from `GroupConfig` defaults and `PermissionManager`, and auto-strip any remaining `essentials.*` / `chunky.*` nodes on load/sync.
+
 ## [2.2.0] - 2026-12-27
 
 ### Added

@@ -93,6 +93,8 @@ public class GroupManager extends Groups {
         int dailyStreak = 0;
         long playtimeSeconds = 0L;
         List<String> claimedPlaytimeMilestones = new ArrayList<>();
+        List<String> ignoredPlayers = new ArrayList<>();
+        Map<String, Long> kitCooldowns = new HashMap<>();
         volatile boolean dirty = false;
     }
 
@@ -252,6 +254,21 @@ public class GroupManager extends Groups {
             for (String a : profile.achievements) arr.add(a);
             obj.add("achievements", arr);
         }
+        if (profile.ignoredPlayers != null && !profile.ignoredPlayers.isEmpty()) {
+            JsonArray ign = new JsonArray();
+            for (String id : profile.ignoredPlayers) ign.add(id);
+            obj.add("ignoredPlayers", ign);
+        }
+        if (profile.kitCooldowns != null && !profile.kitCooldowns.isEmpty()) {
+            JsonObject kc = new JsonObject();
+            long now = System.currentTimeMillis();
+            for (var e : profile.kitCooldowns.entrySet()) {
+                if (e.getValue() != null && e.getValue() > now) {
+                    kc.addProperty(e.getKey(), e.getValue());
+                }
+            }
+            if (kc.size() > 0) obj.add("kitCooldowns", kc);
+        }
         return obj.toString();
     }
 
@@ -307,6 +324,18 @@ public class GroupManager extends Groups {
                 profile.achievements.clear();
                 for (JsonElement a : obj.getAsJsonArray("achievements")) {
                     profile.achievements.add(a.getAsString());
+                }
+            }
+            if (obj.has("ignoredPlayers") && obj.get("ignoredPlayers").isJsonArray()) {
+                profile.ignoredPlayers.clear();
+                for (JsonElement id : obj.getAsJsonArray("ignoredPlayers")) {
+                    profile.ignoredPlayers.add(id.getAsString());
+                }
+            }
+            if (obj.has("kitCooldowns") && obj.get("kitCooldowns").isJsonObject()) {
+                profile.kitCooldowns.clear();
+                for (var e : obj.getAsJsonObject("kitCooldowns").entrySet()) {
+                    profile.kitCooldowns.put(e.getKey().toLowerCase(java.util.Locale.ROOT), e.getValue().getAsLong());
                 }
             }
         } catch (Exception ignored) { }
@@ -1514,6 +1543,65 @@ public class GroupManager extends Groups {
             profile.claimedPlaytimeMilestones.add(milestoneId);
             saveProfile(player.getUniqueId(), profile);
         }
+    }
+
+    public boolean isIgnoring(Player receiver, UUID senderUuid) {
+        if (receiver == null || senderUuid == null) return false;
+        PlayerProfile profile = loadProfile(receiver.getUniqueId(), receiver.getName());
+        return profile.ignoredPlayers.contains(senderUuid.toString());
+    }
+
+    public boolean toggleIgnore(Player player, UUID targetUuid) {
+        if (player == null || targetUuid == null) return false;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        String key = targetUuid.toString();
+        boolean added;
+        if (profile.ignoredPlayers.contains(key)) {
+            profile.ignoredPlayers.remove(key);
+            added = false;
+        } else {
+            profile.ignoredPlayers.add(key);
+            added = true;
+        }
+        saveProfile(player.getUniqueId(), profile);
+        return added;
+    }
+
+    public List<UUID> getIgnoredUuids(Player player) {
+        if (player == null) return Collections.emptyList();
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        List<UUID> out = new ArrayList<>();
+        for (String s : profile.ignoredPlayers) {
+            try {
+                out.add(UUID.fromString(s));
+            } catch (IllegalArgumentException ignored) { }
+        }
+        return out;
+    }
+
+    public long getKitReadyAt(Player player, String kitName) {
+        if (player == null || kitName == null) return 0L;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        return profile.kitCooldowns.getOrDefault(kitName.toLowerCase(java.util.Locale.ROOT), 0L);
+    }
+
+    public void setKitReadyAt(Player player, String kitName, long readyAtMillis) {
+        if (player == null || kitName == null) return;
+        PlayerProfile profile = loadProfile(player.getUniqueId(), player.getName());
+        String key = kitName.toLowerCase(java.util.Locale.ROOT);
+        if (readyAtMillis <= System.currentTimeMillis()) {
+            profile.kitCooldowns.remove(key);
+        } else {
+            profile.kitCooldowns.put(key, readyAtMillis);
+        }
+        saveProfile(player.getUniqueId(), profile);
+    }
+
+    public void addCoins(UUID uuid, String knownName, int amount) {
+        if (uuid == null || amount == 0) return;
+        PlayerProfile profile = loadProfile(uuid, knownName == null ? "" : knownName);
+        profile.coins = Math.max(0, profile.coins + amount);
+        saveProfile(uuid, profile);
     }
 
     private static String renderTabLines(List<String> lines, boolean dividers, String title, String playerName,

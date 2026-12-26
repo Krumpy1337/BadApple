@@ -25,7 +25,7 @@ import java.util.UUID;
 public class PermissionManager {
     private static final Map<UUID, PermissionAttachment> ATTACHMENTS = new HashMap<>();
     private static final Set<String> SIDE_EFFECT_PERMS = Set.of(
-            "essentials.silentjoin.vanish", "essentials.silentjoin", "vanish.silentjoin", "vanish.joinvanished"
+            "badapple.silentjoin"
     );
     private static final Set<String> VANILLA_OP_PERMS = Set.of(
             "minecraft.command.op", "minecraft.command.deop",

@@ -317,3 +317,125 @@ commands:
     description: Open the Cross-Server Auction House or sell an item
     aliases: [auction, auctionhouse]
     usage: /ah [sell <price>]
+  gmc:
+    description: Switch to Creative mode
+    usage: /gmc [player]
+  gms:
+    description: Switch to Survival mode
+    usage: /gms [player]
+  gma:
+    description: Switch to Adventure mode
+    usage: /gma [player]
+  gmsp:
+    description: Switch to Spectator mode
+    usage: /gmsp [player]
+  tphere:
+    description: Teleport a player to your location
+    usage: /tphere <player>
+  list:
+    description: List online players
+    aliases: [who, online]
+    usage: /list
+  rules:
+    description: View server rules
+    usage: /rules
+  afk:
+    description: Toggle AFK status
+    usage: /afk
+  ignore:
+    description: Ignore or unignore a player's chat and PMs
+    usage: /ignore <player|list>
+  tpr:
+    description: Randomly teleport in the world
+    aliases: [rtp, wild]
+    usage: /tpr
+  workbench:
+    description: Open a portable crafting table
+    aliases: [craft, wb]
+    usage: /workbench
+  anvil:
+    description: Open a portable anvil
+    usage: /anvil
+  grindstone:
+    description: Open a portable grindstone
+    usage: /grindstone
+  smithingtable:
+    description: Open a portable smithing table
+    usage: /smithingtable
+  stonecutter:
+    description: Open a portable stonecutter
+    usage: /stonecutter
+  cartographytable:
+    description: Open a portable cartography table
+    usage: /cartographytable
+  loom:
+    description: Open a portable loom
+    usage: /loom
+  enderchest:
+    description: Open your or another player's ender chest
+    aliases: [ec]
+    usage: /enderchest [player]
+  hat:
+    description: Wear the item in your hand as a hat
+    usage: /hat
+  ptime:
+    description: Set your personal client time
+    usage: /ptime <day|noon|night|midnight|ticks|reset>
+  pweather:
+    description: Set your personal client weather
+    usage: /pweather <clear|sun|rain|storm|reset>
+  feed:
+    description: Restore hunger
+    usage: /feed [player]
+  heal:
+    description: Restore health and hunger
+    usage: /heal [player]
+  near:
+    description: List nearby players
+    usage: /near [radius]
+  dispose:
+    description: Open a trash disposal inventory
+    aliases: [trash]
+    usage: /dispose
+  kit:
+    description: Open the Kits GUI or claim a kit
+    usage: /kit [name] [player]
+  kits:
+    description: Open the Kits GUI
+    usage: /kits
+  createkit:
+    description: Save your inventory as a kit
+    usage: /createkit <name> [cooldownSeconds]
+  delkit:
+    description: Delete a kit
+    usage: /delkit <name>
+  invsee:
+    description: View a player's inventory
+    usage: /invsee <player>
+  seen:
+    description: Check when a player was last online
+    usage: /seen <player>
+  whois:
+    description: View detailed player information
+    usage: /whois <player>
+  socialspy:
+    description: Toggle private message spy mode
+    usage: /socialspy
+  god:
+    description: Toggle invincibility
+    usage: /god [player]
+  speed:
+    description: Adjust walk or fly speed
+    usage: /speed <1-10|reset> [walk|fly]
+  day:
+    description: Set the world time to day
+    usage: /day
+  night:
+    description: Set the world time to night
+    usage: /night
+  sun:
+    description: Clear the world weather
+    usage: /sun
+  rain:
+    description: Set the world weather to rain
+    usage: /rain

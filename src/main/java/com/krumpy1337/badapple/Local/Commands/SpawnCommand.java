@@ -1,5 +1,13 @@
 package com.krumpy1337.badapple.Local.Commands;
 
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
+import java.util.ArrayList;
+import java.util.Locale;
+
 import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
 
 import com.krumpy1337.badapple.BadApple;
@@ -19,11 +27,16 @@ import java.util.List;
 /**
  * Handles /spawn and /setspawn using config.yml spawn coordinates.
  */
-public final class SpawnCommand implements CommandExecutor, TabCompleter {
+public final class SpawnCommand implements CommandExecutor, TabCompleter, Listener {
     private final BadApple plugin;
+    private HomeWarpManager homeWarpManager;
 
     public SpawnCommand(BadApple plugin) {
         this.plugin = plugin;
+    }
+
+    public void setHomeWarpManager(HomeWarpManager homeWarpManager) {
+        this.homeWarpManager = homeWarpManager;
     }
 
     public static Location getSpawnLocation(BadApple plugin, World fallbackWorld) {
@@ -49,11 +62,11 @@ public final class SpawnCommand implements CommandExecutor, TabCompleter {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!(sender instanceof Player player)) {
-            sender.sendMessage("§cOnly players can use this command.");
-            return true;
-        }
         if ("setspawn".equalsIgnoreCase(command.getName())) {
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage("§cOnly players can use this command.");
+                return true;
+            }
             if (!VanillaOpManager.isEffectiveOp(player) && !player.hasPermission("badapple.admin")) {
                 player.sendMessage("§cYou do not have permission to set spawn.");
                 return true;
@@ -65,9 +78,57 @@ public final class SpawnCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
+        if (args.length >= 1) {
+            if (!VanillaOpManager.isEffectiveOp(sender)
+                    && !sender.hasPermission("badapple.spawn.other")
+                    && !sender.hasPermission("badapple.admin")) {
+                sender.sendMessage("§cYou do not have permission to send other players to spawn.");
+                return true;
+            }
+            Player target = Bukkit.getPlayerExact(args[0]);
+            if (target == null) {
+                sender.sendMessage("§cPlayer '" + args[0] + "' is not online.");
+                return true;
+            }
+            if (homeWarpManager != null) {
+                homeWarpManager.recordBackLocation(target, target.getLocation());
+            }
+            target.teleport(getSpawnLocation(plugin, target.getWorld()));
+            target.sendMessage("§aTeleported to spawn.");
+            sender.sendMessage("§aSent §f" + target.getName() + " §ato spawn.");
+            return true;
+        }
+
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("§cUsage: /spawn <player>");
+            return true;
+        }
+
+        if (homeWarpManager != null) {
+            homeWarpManager.recordBackLocation(player, player.getLocation());
+        }
         player.teleport(getSpawnLocation(plugin, player.getWorld()));
         player.sendMessage("§aTeleported to spawn.");
         return true;
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onRespawn(PlayerRespawnEvent event) {
+        if (!hasConfiguredSpawn(plugin)) return;
+        boolean overrideBed = plugin.getConfig().getBoolean("spawn.override-bed-respawn", false);
+        if (!overrideBed && (event.isBedSpawn() || event.isAnchorSpawn())) return;
+        event.setRespawnLocation(getSpawnLocation(plugin, event.getPlayer().getWorld()));
+    }
+
+    @EventHandler
+    public void onFirstJoin(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        if (player.hasPlayedBefore() || !hasConfiguredSpawn(plugin)) return;
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (player.isOnline()) {
+                player.teleport(getSpawnLocation(plugin, player.getWorld()));
+            }
+        });
     }
 
     public static void setSpawnLocation(BadApple plugin, Player player) {
@@ -86,6 +147,19 @@ public final class SpawnCommand implements CommandExecutor, TabCompleter {
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        if ("spawn".equalsIgnoreCase(command.getName()) && args.length == 1
+                && (VanillaOpManager.isEffectiveOp(sender)
+                || sender.hasPermission("badapple.spawn.other")
+                || sender.hasPermission("badapple.admin"))) {
+            String prefix = args[0].toLowerCase(Locale.ROOT);
+            List<String> out = new ArrayList<>();
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                if (p.getName().toLowerCase(Locale.ROOT).startsWith(prefix)) {
+                    out.add(p.getName());
+                }
+            }
+            return out;
+        }
         return Collections.emptyList();
     }
 }

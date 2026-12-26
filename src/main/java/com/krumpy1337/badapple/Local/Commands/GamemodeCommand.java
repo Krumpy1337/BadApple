@@ -25,26 +25,46 @@ public class GamemodeCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        if (args.length == 0) {
-            sender.sendMessage("§cUsage: /gamemode <survival|creative|adventure|spectator> [player]");
-            return true;
+        String cmdName = command.getName().toLowerCase(java.util.Locale.ROOT);
+        GameMode shortcutMode = switch (cmdName) {
+            case "gmc" -> GameMode.CREATIVE;
+            case "gms" -> GameMode.SURVIVAL;
+            case "gma" -> GameMode.ADVENTURE;
+            case "gmsp" -> GameMode.SPECTATOR;
+            default -> null;
+        };
+
+        GameMode mode;
+        String targetArg = null;
+        if (shortcutMode != null) {
+            mode = shortcutMode;
+            if (args.length >= 1) {
+                targetArg = args[0];
+            }
+        } else {
+            if (args.length == 0) {
+                sender.sendMessage("§cUsage: /gamemode <survival|creative|adventure|spectator> [player]");
+                return true;
+            }
+            mode = parseGameMode(args[0]);
+            if (mode == null) {
+                sender.sendMessage("§cInvalid gamemode. Use survival, creative, adventure, or spectator.");
+                return true;
+            }
+            if (args.length >= 2) {
+                targetArg = args[1];
+            }
         }
 
-        GameMode mode = parseGameMode(args[0]);
-        if (mode == null) {
-            sender.sendMessage("§cInvalid gamemode. Use survival, creative, adventure, or spectator.");
-            return true;
-        }
-
-        Player target = null;
-        if (args.length >= 2) {
+        Player target;
+        if (targetArg != null) {
             if (!VanillaOpManager.isEffectiveOp(sender) && !sender.hasPermission("badapple.gamemode.other")) {
                 sender.sendMessage("§cYou do not have permission to change another player's gamemode.");
                 return true;
             }
-            target = Bukkit.getPlayerExact(args[1]);
+            target = Bukkit.getPlayerExact(targetArg);
             if (target == null) {
-                sender.sendMessage("§cPlayer '" + args[1] + "' is not online.");
+                sender.sendMessage("§cPlayer '" + targetArg + "' is not online.");
                 return true;
             }
         } else {
@@ -86,6 +106,17 @@ public class GamemodeCommand implements CommandExecutor, TabCompleter {
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        String cmdName = command.getName().toLowerCase(java.util.Locale.ROOT);
+        if (cmdName.equals("gmc") || cmdName.equals("gms") || cmdName.equals("gma") || cmdName.equals("gmsp")) {
+            if (args.length == 1) {
+                List<String> players = new ArrayList<>();
+                for (Player player : Bukkit.getOnlinePlayers()) {
+                    players.add(player.getName());
+                }
+                return players;
+            }
+            return new ArrayList<>();
+        }
         if (args.length == 1) {
             return Arrays.asList("survival", "creative", "adventure", "spectator");
         }

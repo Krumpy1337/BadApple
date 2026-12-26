@@ -140,8 +140,18 @@ public class ChatListener implements Listener {
                 case "pm" -> {
                     Player target = Bukkit.getPlayerExact(rec.targetName());
                     if (target != null && groupManager.isPrivateMessagesEnabled(target)) {
+                        UUID senderUuid = null;
+                        try {
+                            if (rec.senderUuid() != null && !rec.senderUuid().isBlank()) {
+                                senderUuid = UUID.fromString(rec.senderUuid());
+                            }
+                        } catch (IllegalArgumentException ignored) { }
+                        if (senderUuid != null && groupManager.isIgnoring(target, senderUuid)) {
+                            break;
+                        }
                         PrivateMessageCommand.deliverIncoming(target, rec.serverName(), rec.senderName(),
                                 rec.groupName(), rec.prefix(), rec.message());
+                        PrivateMessageCommand.notifySpy(rec.serverName(), rec.senderName(), rec.targetName(), rec.message());
                     }
                 }
                 case "broadcast" -> Bukkit.getScheduler().runTask(plugin, () ->
@@ -365,8 +375,11 @@ public class ChatListener implements Listener {
         Component staffMessage = buildMessageComponent(
                 serverTagOrNull, senderName, displayName, groupName, prefixText, suffixText, message, true, canUseColors);
 
+        Player onlineSender = Bukkit.getPlayerExact(senderName);
+        boolean senderIsStaff = onlineSender != null && groupManager.isStaff(onlineSender);
         for (Player recipient : Bukkit.getOnlinePlayers()) {
             if (excludeUuid != null && excludeUuid.equals(recipient.getUniqueId())) continue;
+            if (onlineSender != null && !senderIsStaff && groupManager.isIgnoring(recipient, onlineSender.getUniqueId())) continue;
             recipient.sendMessage(groupManager.isStaff(recipient) ? staffMessage : playerMessage);
         }
         Bukkit.getConsoleSender().sendMessage(playerMessage);

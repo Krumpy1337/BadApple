@@ -59,8 +59,18 @@ public final class BadAppleAdminCommand implements CommandExecutor, TabCompleter
                 }
                 handleOwnerCommand(sender, args);
             }
+            case "migrate-essentials" -> {
+                boolean force = args.length >= 2 && "force".equalsIgnoreCase(args[1]);
+                var report = plugin.runEssentialsMigration(force);
+                if (report.skipped()) {
+                    sender.sendMessage("§eEssentials migration skipped (no plugins/Essentials folder or already migrated; pass 'force' to re-run).");
+                } else {
+                    sender.sendMessage(String.format("§aMigrated EssentialsX: spawn=%s, warps=%d, homes=%d, balances=%d.",
+                            report.spawnImported(), report.warpsImported(), report.homesImported(), report.balancesImported()));
+                }
+            }
             case "version" -> sender.sendMessage("§bBadApple §fv" + plugin.getPluginMeta().getVersion());
-            default -> sender.sendMessage("§7Usage: /badapple <reload|version|admin|owner>");
+            default -> sender.sendMessage("§7Usage: /badapple <reload|version|admin|owner|migrate-essentials>");
         }
         return true;
     }
@@ -117,7 +127,7 @@ public final class BadAppleAdminCommand implements CommandExecutor, TabCompleter
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
-            return List.of("reload", "version", "admin", "owner").stream()
+            return List.of("reload", "version", "admin", "owner", "migrate-essentials").stream()
                     .filter(v -> v.startsWith(args[0].toLowerCase(Locale.ROOT)))
                     .toList();
         }

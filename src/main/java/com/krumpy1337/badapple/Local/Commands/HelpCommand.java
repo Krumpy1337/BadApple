@@ -66,6 +66,16 @@ public final class HelpCommand implements CommandExecutor, TabCompleter, Listene
             new HelpEntry("/tabname", "/tabname [name|clear]", "Set or clear your custom tablist name", "", "general", false),
             new HelpEntry("/cosmetics", "/cosmetics", "Open the cosmetics menu & coin shop", "badapple.cosmetics", "general", false),
             new HelpEntry("/compass", "/compass", "Open the Velocity server selector GUI", "", "general", true),
+            new HelpEntry("/list", "/list", "View online players", "badapple.list", "general", false),
+            new HelpEntry("/rules", "/rules", "Read the server rules", "badapple.rules", "general", false),
+            new HelpEntry("/afk", "/afk", "Toggle AFK status", "badapple.afk", "general", false),
+            new HelpEntry("/ignore", "/ignore <player|list>", "Ignore chat and PMs from a player", "badapple.ignore", "general", false),
+            new HelpEntry("/tpr", "/tpr", "Randomly teleport into the wild", "badapple.tpr", "general", false),
+            new HelpEntry("/kit", "/kit [name]", "Open the Kits GUI or claim a kit", "badapple.kit", "general", false),
+            new HelpEntry("/workbench", "/workbench", "Open a portable crafting table", "badapple.workbench", "general", false),
+            new HelpEntry("/enderchest", "/enderchest", "Open your ender chest anywhere", "badapple.enderchest", "general", false),
+            new HelpEntry("/hat", "/hat", "Wear your held item as a hat", "badapple.hat", "general", false),
+            new HelpEntry("/dispose", "/dispose", "Open a trash disposal menu", "badapple.dispose", "general", false),
 
             // Staff
             new HelpEntry("/sc", "/sc [message]", "Toggle or send cross-server staff chat", "badapple.punish", "staff", false),
@@ -80,6 +90,15 @@ public final class HelpCommand implements CommandExecutor, TabCompleter, Listene
             new HelpEntry("/nickname", "/nickname <nick|clear> [player]", "Set or clear a display nickname", "badapple.nickname", "staff", false),
             new HelpEntry("/broadcast", "/broadcast <message>", "Send a server-wide announcement", "badapple.broadcast", "staff", false),
             new HelpEntry("/2fa", "/2fa <status|set <pin>|change|toggle|reset>", "Manage staff 2FA PIN verification", "badapple.2fa", "staff", false),
+            new HelpEntry("/tphere", "/tphere <player>", "Summon a player to your location", "badapple.tphere", "staff", false),
+            new HelpEntry("/invsee", "/invsee <player>", "Inspect a player's inventory", "badapple.invsee", "staff", false),
+            new HelpEntry("/seen", "/seen <player>", "Check when a player was last online", "badapple.seen", "staff", false),
+            new HelpEntry("/whois", "/whois <player>", "Inspect player stats, mode, and IP", "badapple.whois", "staff", false),
+            new HelpEntry("/socialspy", "/socialspy", "Monitor private messages", "badapple.socialspy", "staff", false),
+            new HelpEntry("/god", "/god [player]", "Toggle invincibility", "badapple.god", "staff", false),
+            new HelpEntry("/speed", "/speed <1-10|reset> [walk|fly]", "Adjust walk or fly speed", "badapple.speed", "staff", false),
+            new HelpEntry("/heal", "/heal [player]", "Restore health and hunger", "badapple.heal", "staff", false),
+            new HelpEntry("/feed", "/feed [player]", "Restore hunger", "badapple.feed", "staff", false),
 
             // Admin
             new HelpEntry("/admin", "/admin", "Open the server Admin Portal (mode, toggles, bridges)", "badapple.admin", "admin", false),

@@ -17,6 +17,10 @@ import com.krumpy1337.badapple.Local.Commands.DevMenuCommand;
 import com.krumpy1337.badapple.Local.Commands.EconomyCommand;
 import com.krumpy1337.badapple.Local.Commands.FlyCommand;
 import com.krumpy1337.badapple.Local.Commands.GamemodeCommand;
+import com.krumpy1337.badapple.Local.Commands.KitManager;
+import com.krumpy1337.badapple.Local.Commands.PlayerUtilityCommand;
+import com.krumpy1337.badapple.Local.Commands.StaffUtilityCommand;
+import com.krumpy1337.badapple.Local.Management.EssentialsMigrator;
 import com.krumpy1337.badapple.Local.Commands.GroupMenuCommand;
 import com.krumpy1337.badapple.Local.Commands.HelpCommand;
 import com.krumpy1337.badapple.Local.Commands.HomeWarpManager;
@@ -90,6 +94,7 @@ public final class BadApple extends JavaPlugin {
     private ChunkPreGenerationManager chunkPreGenerationManager;
     private ServerApi serverApi;
     private SqlStorage sqlStorage;
+    private HomeWarpManager homeWarpManager;
     private SetupModeManager setupModeManager;
     private NpcManager npcManager;
     private ServerBioCommand serverBioCommand;
@@ -330,6 +335,11 @@ public final class BadApple extends JavaPlugin {
         PrivateMessageCommand pmCommand = new PrivateMessageCommand(this, sqlStorage, groupManager);
         EconomyCommand economyCommand = new EconomyCommand(this, sqlStorage, groupManager);
         SpawnCommand spawnCommand = new SpawnCommand(this);
+        this.homeWarpManager = homeWarpManager;
+        spawnCommand.setHomeWarpManager(homeWarpManager);
+        PlayerUtilityCommand playerUtilityCommand = new PlayerUtilityCommand(this, groupManager, homeWarpManager);
+        KitManager kitManager = new KitManager(this, sqlStorage, groupManager);
+        StaffUtilityCommand staffUtilityCommand = new StaffUtilityCommand(this, sqlStorage, groupManager);
         StaffTwoFactorManager twoFactorManager = new StaffTwoFactorManager(this, sqlStorage, groupManager);
         TestingCommand testingCommand = new TestingCommand(groupManager);
 
@@ -387,6 +397,7 @@ public final class BadApple extends JavaPlugin {
                         else if ("selector".equalsIgnoreCase(payload)) ServerSelector.reloadSharedEntries(sqlStorage);
                     });
                     case "warps" -> homeWarpManager.reloadWarpsAsync();
+                    case "template:kit" -> kitManager.reloadKitsAsync();
                     default -> { }
                 }
             });
@@ -401,7 +412,12 @@ public final class BadApple extends JavaPlugin {
         registerCommand("vanish", new VanishCommand());
         registerCommand("broadcast", new BroadcastCommand(this, sqlStorage));
         registerCommand("fly", new FlyCommand(groupManager));
-        registerCommand("gamemode", new GamemodeCommand());
+        GamemodeCommand gamemodeCommand = new GamemodeCommand();
+        registerCommand("gamemode", gamemodeCommand);
+        registerCommand("gmc", gamemodeCommand);
+        registerCommand("gms", gamemodeCommand);
+        registerCommand("gma", gamemodeCommand);
+        registerCommand("gmsp", gamemodeCommand);
         registerCommand("nickname", new NicknameCommand());
         registerCommand("badapplehelp", helpCommand);
         registerCommand("chunkmenu", chunkMenuCommand);
@@ -409,6 +425,7 @@ public final class BadApple extends JavaPlugin {
         registerCommand("api", new ApiCommand(this, serverApi));
         registerCommand("cosmetics", cosmeticsCommand);
         registerCommand("tp", tpCommand);
+        registerCommand("tphere", tpCommand);
         registerCommand("tpa", tpCommand);
         registerCommand("tpahere", tpCommand);
         registerCommand("tpaccept", tpCommand);
@@ -446,6 +463,40 @@ public final class BadApple extends JavaPlugin {
         registerCommand("baltop", economyCommand);
         registerCommand("spawn", spawnCommand);
         registerCommand("setspawn", spawnCommand);
+        registerCommand("list", playerUtilityCommand);
+        registerCommand("rules", playerUtilityCommand);
+        registerCommand("afk", playerUtilityCommand);
+        registerCommand("ignore", playerUtilityCommand);
+        registerCommand("tpr", playerUtilityCommand);
+        registerCommand("workbench", playerUtilityCommand);
+        registerCommand("anvil", playerUtilityCommand);
+        registerCommand("grindstone", playerUtilityCommand);
+        registerCommand("smithingtable", playerUtilityCommand);
+        registerCommand("stonecutter", playerUtilityCommand);
+        registerCommand("cartographytable", playerUtilityCommand);
+        registerCommand("loom", playerUtilityCommand);
+        registerCommand("enderchest", playerUtilityCommand);
+        registerCommand("hat", playerUtilityCommand);
+        registerCommand("ptime", playerUtilityCommand);
+        registerCommand("pweather", playerUtilityCommand);
+        registerCommand("feed", playerUtilityCommand);
+        registerCommand("heal", playerUtilityCommand);
+        registerCommand("near", playerUtilityCommand);
+        registerCommand("dispose", playerUtilityCommand);
+        registerCommand("kit", kitManager);
+        registerCommand("kits", kitManager);
+        registerCommand("createkit", kitManager);
+        registerCommand("delkit", kitManager);
+        registerCommand("invsee", staffUtilityCommand);
+        registerCommand("seen", staffUtilityCommand);
+        registerCommand("whois", staffUtilityCommand);
+        registerCommand("socialspy", staffUtilityCommand);
+        registerCommand("god", staffUtilityCommand);
+        registerCommand("speed", staffUtilityCommand);
+        registerCommand("day", staffUtilityCommand);
+        registerCommand("night", staffUtilityCommand);
+        registerCommand("sun", staffUtilityCommand);
+        registerCommand("rain", staffUtilityCommand);
         registerCommand("chatmenu", chatMenuCommand);
         SetupCommand setupCommand = new SetupCommand(this, groupManager, sqlStorage, nodeyardClient, playerJoinListener);
         PendingInputRegistry.register(setupCommand::hasPendingInput);
@@ -489,6 +540,10 @@ public final class BadApple extends JavaPlugin {
         pm.registerEvents(playerProfileMenu, this);
         pm.registerEvents(preferencesMenu, this);
         pm.registerEvents(playerJoinListener, this);
+        pm.registerEvents(spawnCommand, this);
+        pm.registerEvents(playerUtilityCommand, this);
+        pm.registerEvents(kitManager, this);
+        pm.registerEvents(staffUtilityCommand, this);
         pm.registerEvents(staffChatCommand, this);
         pm.registerEvents(pmCommand, this);
         pm.registerEvents(chatMenuCommand, this);
@@ -538,11 +593,29 @@ public final class BadApple extends JavaPlugin {
         npcManager.loadAndSpawnAll();
         BedrockLoginListener.logStartupStatus(this);
 
+        EssentialsMigrator.MigrationReport autoMig = runEssentialsMigration(false);
+        if (!autoMig.skipped()) {
+            getLogger().info(String.format(
+                    "Migrated EssentialsX data -> spawn=%s, warps=%d, homes=%d, balances=%d",
+                    autoMig.spawnImported(), autoMig.warpsImported(), autoMig.homesImported(), autoMig.balancesImported()));
+            if (homeWarpManager != null) homeWarpManager.reloadWarpsAsync();
+        }
+
         new CosmeticEffectManager(this, groupManager).start();
 
         // Optional soft-hooks (never required)
         try { VaultHook.registerIfPresent(this, groupManager); } catch (Throwable ignored) { }
         try { PlaceholderApiHook.registerIfPresent(this, groupManager); } catch (Throwable ignored) { }
+    }
+
+    public EssentialsMigrator.MigrationReport runEssentialsMigration(boolean force) {
+        java.io.File essentialsDir = new java.io.File(getDataFolder().getParentFile(), "Essentials");
+        EssentialsMigrator.MigrationReport report = EssentialsMigrator.migrateFromFolder(
+                essentialsDir, this, sqlStorage, new GroupManager(), force);
+        if (!report.skipped() && homeWarpManager != null) {
+            homeWarpManager.reloadWarpsAsync();
+        }
+        return report;
     }
 
     @Override

@@ -473,9 +473,14 @@ public final class SqlStorage {
                         icon VARCHAR(48) NOT NULL DEFAULT 'ENDER_PEARL',
                         permission VARCHAR(128) NOT NULL DEFAULT '',
                         description VARCHAR(255) NOT NULL DEFAULT '',
-                        created_by VARCHAR(32) NOT NULL DEFAULT '',
+                        created_by VARCHAR(64) NOT NULL DEFAULT '',
                         updated_at BIGINT NOT NULL DEFAULT 0
                     )""");
+                if ("postgres".equals(type)) {
+                    try {
+                        st.executeUpdate("ALTER TABLE badapple_warps ALTER COLUMN created_by TYPE VARCHAR(64)");
+                    } catch (SQLException ignored) { }
+                }
                 st.executeUpdate("CREATE INDEX IF NOT EXISTS idx_badapple_tickets_status ON badapple_tickets(status, created_at)");
                 st.executeUpdate("CREATE INDEX IF NOT EXISTS idx_badapple_auctions_status ON badapple_auctions(status, expires_at)");
             }
@@ -2168,7 +2173,8 @@ public final class SqlStorage {
             ps.setString(9, warp.icon() == null || warp.icon().isBlank() ? "ENDER_PEARL" : warp.icon());
             ps.setString(10, warp.permission() == null ? "" : warp.permission());
             ps.setString(11, warp.description() == null ? "" : warp.description());
-            ps.setString(12, warp.createdBy() == null ? "" : warp.createdBy());
+            String createdBy = warp.createdBy() == null ? "" : (warp.createdBy().length() > 64 ? warp.createdBy().substring(0, 64) : warp.createdBy());
+            ps.setString(12, createdBy);
             ps.setLong(13, System.currentTimeMillis());
             ps.executeUpdate();
             publishNotify(conn, "warps", warp.warpName());

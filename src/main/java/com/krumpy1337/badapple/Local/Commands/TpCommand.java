@@ -64,6 +64,28 @@ public class TpCommand implements CommandExecutor, Listener, TabCompleter {
 
         String name = command.getName().toLowerCase(Locale.ROOT);
         switch (name) {
+            case "tphere" -> {
+                if (!VanillaOpManager.isEffectiveOp(player)
+                        && !player.hasPermission("badapple.tphere")
+                        && !player.hasPermission("badapple.tp")) {
+                    player.sendMessage("§cStaff only: you do not have permission to use /tphere.");
+                    return true;
+                }
+                if (args.length != 1) {
+                    player.sendMessage("§cUsage: /tphere <player>");
+                    return true;
+                }
+                Player target = Bukkit.getPlayerExact(args[0]);
+                if (target == null) {
+                    player.sendMessage("§cPlayer not found or not online.");
+                    return true;
+                }
+                if (homeWarpManager != null) homeWarpManager.recordBackLocation(target, target.getLocation());
+                target.teleport(player.getLocation());
+                target.sendMessage("§aTeleported to §f" + player.getName() + "§a.");
+                player.sendMessage("§aSummoned §f" + target.getName() + " §ato your location.");
+                return true;
+            }
             case "tp" -> {
                 if (!VanillaOpManager.isEffectiveOp(player) && !player.hasPermission("badapple.tp")) {
                     player.sendMessage("§cStaff only: you do not have permission to use /tp.");

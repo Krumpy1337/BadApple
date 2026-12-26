@@ -185,3 +185,16 @@ homes:
     Twitch: 12
     YouTube: 15
     Partner: 20
+
+# Random teleport (/tpr) settings
+rtp:
+  min-radius: 250
+  radius: 5000
+  cooldown-seconds: 60
+
+# Server rules (/rules)
+rules:
+  - "&e1. &fBe respectful to all players and staff."
+  - "&e2. &fNo griefing, stealing, or exploiting bugs."
+  - "&e3. &fNo hacked clients, x-ray, or unfair automation."
+  - "&e4. &fKeep chat clean and follow staff instructions."

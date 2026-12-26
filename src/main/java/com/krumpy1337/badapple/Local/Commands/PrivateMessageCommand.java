@@ -37,6 +37,24 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class PrivateMessageCommand implements CommandExecutor, TabCompleter, Listener {
     private static final Map<UUID, String> LAST_REPLY = new ConcurrentHashMap<>();
 
+    @FunctionalInterface
+    public interface SpySink {
+        void onPrivateMessage(String server, String sender, String target, String message);
+    }
+
+    private static volatile SpySink spySink;
+
+    public static void setSpySink(SpySink sink) {
+        spySink = sink;
+    }
+
+    public static void notifySpy(String server, String sender, String target, String message) {
+        SpySink sink = spySink;
+        if (sink != null) {
+            sink.onPrivateMessage(server, sender, target, message);
+        }
+    }
+
     private final BadApple plugin;
     private final SqlStorage sqlStorage;
     private final GroupManager groupManager;
@@ -115,7 +133,12 @@ public final class PrivateMessageCommand implements CommandExecutor, TabComplete
                 player.sendMessage(Component.text(localTarget.getName() + " has private messages disabled.", NamedTextColor.RED));
                 return true;
             }
+            if (groupManager.isIgnoring(localTarget, player.getUniqueId()) && !groupManager.isStaff(player)) {
+                player.sendMessage(Component.text("You cannot message " + localTarget.getName() + ".", NamedTextColor.RED));
+                return true;
+            }
             deliverIncoming(localTarget, "", player.getName(), realGroupDisplay, senderPrefix, message);
+            notifySpy("", player.getName(), localTarget.getName(), message);
             LAST_REPLY.put(player.getUniqueId(), localTarget.getName());
             sendOutgoingConfirmation(player, localTarget.getName(), message);
             return true;
@@ -139,6 +162,7 @@ public final class PrivateMessageCommand implements CommandExecutor, TabComplete
                 String resolvedName = entry.getValue();
                 sqlStorage.publishChat(localServer, "pm", resolvedName, player.getUniqueId().toString(),
                         player.getName(), realGroupDisplay, senderPrefix, "", message);
+                notifySpy(localServer, player.getName(), resolvedName, message);
                 LAST_REPLY.put(player.getUniqueId(), resolvedName);
                 Bukkit.getScheduler().runTask(plugin, () -> {
                     if (player.isOnline()) {
