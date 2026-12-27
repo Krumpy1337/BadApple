@@ -3,6 +3,7 @@ package com.krumpy1337.badapple.Local.Commands;
 import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
 
 import com.krumpy1337.badapple.BadApple;
+import com.krumpy1337.badapple.Local.Management.BadAppleUpdater;
 import com.krumpy1337.badapple.Local.Permissions.GroupConfig;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import com.krumpy1337.badapple.Local.Permissions.PermissionManager;
@@ -23,11 +24,16 @@ public final class BadAppleAdminCommand implements CommandExecutor, TabCompleter
     private final BadApple plugin;
     private final GroupManager groupManager;
     private final AdminPortalCommand adminPortal;
+    private BadAppleUpdater updater;
 
     public BadAppleAdminCommand(BadApple plugin, GroupManager groupManager, AdminPortalCommand adminPortal) {
         this.plugin = plugin;
         this.groupManager = groupManager;
         this.adminPortal = adminPortal;
+    }
+
+    public void setUpdater(BadAppleUpdater updater) {
+        this.updater = updater;
     }
 
     @Override
@@ -69,10 +75,53 @@ public final class BadAppleAdminCommand implements CommandExecutor, TabCompleter
                             report.spawnImported(), report.warpsImported(), report.homesImported(), report.balancesImported()));
                 }
             }
+            case "update" -> handleUpdateCommand(sender, args);
             case "version" -> sender.sendMessage("§bBadApple §fv" + plugin.getPluginMeta().getVersion());
-            default -> sender.sendMessage("§7Usage: /badapple <reload|version|admin|owner|migrate-essentials>");
+            default -> sender.sendMessage("§7Usage: /badapple <reload|version|admin|owner|update|migrate-essentials>");
         }
         return true;
+    }
+
+    private void handleUpdateCommand(CommandSender sender, String[] args) {
+        if (updater == null) {
+            sender.sendMessage("§cUpdater service is not initialized.");
+            return;
+        }
+        String action = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "stage";
+        switch (action) {
+            case "check" -> {
+                sender.sendMessage("§b[Updater] §7Checking Modrinth & GitHub Releases...");
+                updater.checkForUpdatesAsync(true).thenAccept(info -> Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (info.updateAvailable()) {
+                        String staged = updater.isVersionStaged(info.latestVersion()) ? " §a(already staged)" : "";
+                        sender.sendMessage("§e[Updater] §7Update available: §fv" + info.currentVersion()
+                                + " §7→ §av" + info.latestVersion() + " §7(" + info.source() + ")" + staged
+                                + "§7. Run §f/badapple update stage");
+                    } else {
+                        sender.sendMessage("§a[Updater] §7Running latest version §fv" + info.currentVersion() + "§7.");
+                    }
+                }));
+            }
+            case "stage" -> {
+                sender.sendMessage("§b[Updater] §7Checking and staging update...");
+                updater.stageUpdateAsync(sender);
+            }
+            case "network" -> {
+                sender.sendMessage("§b[Updater] §7Staging update across network...");
+                updater.stageUpdateAcrossNetwork(sender);
+            }
+            case "dismiss" -> updater.checkForUpdatesAsync(false).thenAccept(info -> Bukkit.getScheduler().runTask(plugin, () -> {
+                String latest = info != null ? info.latestVersion() : "";
+                if (latest.isBlank()) {
+                    sender.sendMessage("§7No update version to dismiss.");
+                    return;
+                }
+                plugin.getConfig().set("updater.dismissed-version", latest);
+                plugin.saveConfig();
+                sender.sendMessage("§7Dismissed login update prompt for §fv" + latest + "§7.");
+            }));
+            default -> sender.sendMessage("§7Usage: /badapple update <check|stage|network|dismiss>");
+        }
     }
 
     private void handleOwnerCommand(CommandSender sender, String[] args) {
@@ -127,8 +176,13 @@ public final class BadAppleAdminCommand implements CommandExecutor, TabCompleter
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
-            return List.of("reload", "version", "admin", "owner", "migrate-essentials").stream()
+            return List.of("reload", "version", "admin", "owner", "update", "migrate-essentials").stream()
                     .filter(v -> v.startsWith(args[0].toLowerCase(Locale.ROOT)))
+                    .toList();
+        }
+        if (args.length == 2 && "update".equalsIgnoreCase(args[0])) {
+            return List.of("check", "stage", "network", "dismiss").stream()
+                    .filter(v -> v.startsWith(args[1].toLowerCase(Locale.ROOT)))
                     .toList();
         }
         if (args.length == 2 && "owner".equalsIgnoreCase(args[0])) {

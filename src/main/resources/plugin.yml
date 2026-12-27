@@ -116,7 +116,7 @@ commands:
     permission-message: "§cDeveloper rank required."
   profile:
     description: Open the staff player profile GUI
-    aliases: [playerprofile, inspect]
+    aliases: [playerprofile]
     usage: /profile <player>
     permission: badapple.punish
     permission-message: "§cStaff only: you do not have permission to inspect players."
@@ -460,3 +460,54 @@ commands:
   freeze:
     description: Freeze or unfreeze a player for moderation
     usage: /freeze <player>
+  claim:
+    description: Claim & protect chunks for your base
+    aliases: [claims, land]
+    usage: /claim [view|trust|untrust|buy|bypass]
+  unclaim:
+    description: Unclaim the chunk you are standing in
+    usage: /unclaim
+  trust:
+    description: Trust a player inside your current chunk claim
+    usage: /trust <player> [access|container|builder]
+  untrust:
+    description: Remove a player's trust from your current chunk claim
+    usage: /untrust <player>
+  inspect:
+    description: Toggle async block & container audit inspector
+    aliases: [co, blocklog]
+    usage: /inspect
+  rollback:
+    description: Roll back griefed blocks in an area
+    aliases: [rb]
+    usage: /rollback <player|*> <duration> [radius]
+  restore:
+    description: Restore previously rolled-back blocks
+    usage: /restore <player|*> <duration> [radius]
+  wand:
+    description: Give the native BadApple WorldEdit selection wand
+    usage: /wand
+  blueprint:
+    description: Open the Blueprints GUI or save/load .bablueprint schematics
+    aliases: [schem, schematic]
+    usage: /blueprint [save|load|paste|list|delete] [name]
+  hologram:
+    description: Manage 3D floating holograms and Top-10 leaderboards
+    aliases: [holo, holograms, leaderboard]
+    usage: /hologram [create|leaderboard|addline|movehere|delete]
+  worlds:
+    description: Manage custom void, flat, normal & resource worlds
+    aliases: [worldmanager, mv]
+    usage: /worlds [create|tp|unload|reset-resource]
+  jobs:
+    description: Join or leave SMP income jobs
+    aliases: [job]
+    usage: /jobs [join|leave <job>]
+  pwarp:
+    description: Browse or create player-owned public warps
+    aliases: [pwarps, playerwarp]
+    usage: /pwarp [set <name> [desc]|del <name>|<name>]
+  crates:
+    description: Open Daily, Quest & Mythic reward crates
+    aliases: [crate, keys]
+    usage: /crates [setblock <tier>|givekey <player> <tier> [amount]]

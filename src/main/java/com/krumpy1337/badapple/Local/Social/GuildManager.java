@@ -75,6 +75,13 @@ public final class GuildManager implements CommandExecutor, Listener, TabComplet
         return player != null && pendingPrompts.containsKey(player.getUniqueId());
     }
 
+    public boolean isSameGuild(UUID a, UUID b) {
+        if (a == null || b == null || sqlStorage == null || !sqlStorage.isEnabled()) return false;
+        SqlStorage.GuildMemberRecord ga = sqlStorage.getGuildForPlayer(a);
+        SqlStorage.GuildMemberRecord gb = sqlStorage.getGuildForPlayer(b);
+        return ga != null && gb != null && ga.guildId().equals(gb.guildId());
+    }
+
     public void refreshPlayerBadgeAsync(UUID uuid) {
         if (uuid == null || sqlStorage == null || !sqlStorage.isEnabled()) return;
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {

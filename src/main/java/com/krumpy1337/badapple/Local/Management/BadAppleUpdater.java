@@ -7,7 +7,13 @@ import com.google.gson.JsonParser;
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Global.ChatListener;
 import com.krumpy1337.badapple.Local.Storage.SqlStorage;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
+import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
 import java.io.File;
@@ -16,6 +22,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -26,9 +33,10 @@ import java.util.concurrent.CompletableFuture;
  * Checks Modrinth / GitHub Releases for newer BadApple versions and stages updates into Paper's plugins/update folder.
  */
 public final class BadAppleUpdater {
-    private static final String MODRINTH_URL = "https://api.modrinth.com/v2/project/badapple/version?loaders=%5B%22paper%22%5D";
+    private static final String MODRINTH_URL = "https://api.modrinth.com/v2/project/WBjuXEVa/version?loaders=%5B%22paper%22%5D";
     private static final String GITHUB_URL = "https://api.github.com/repos/Krumpy1337/BadApple/releases/latest";
-    private static final String USER_AGENT = "BadApple-Updater/2.2 (https://github.com/Krumpy1337/BadApple)";
+    private static final String USER_AGENT = "BadApple-Updater/2.6 (https://github.com/Krumpy1337/BadApple)";
+    private static final String STAGED_MARKER = ".badapple-staged-version";
 
     public record UpdateInfo(String currentVersion, String latestVersion, boolean updateAvailable,
                              String downloadUrl, String source, String error) {}
@@ -57,19 +65,88 @@ public final class BadAppleUpdater {
             return CompletableFuture.completedFuture(cachedInfo);
         }
         return CompletableFuture.supplyAsync(() -> {
-            UpdateInfo info = checkModrinth(current);
-            if (info == null || info.downloadUrl().isBlank()) {
-                UpdateInfo gh = checkGitHub(current);
-                if (gh != null && (!gh.downloadUrl().isBlank() || info == null)) {
-                    info = gh;
-                }
-            }
-            if (info == null) {
-                info = new UpdateInfo(current, current, false, "", "none", "Could not reach Modrinth or GitHub.");
-            }
+            UpdateInfo mr = checkModrinth(current);
+            UpdateInfo gh = checkGitHub(current);
+            UpdateInfo info = pickBestUpdate(current, mr, gh);
             cachedInfo = info;
             lastCheckAt = System.currentTimeMillis();
             return info;
+        });
+    }
+
+    static UpdateInfo pickBestUpdate(String current, UpdateInfo mr, UpdateInfo gh) {
+        UpdateInfo best = null;
+        if (mr != null && !mr.downloadUrl().isBlank()) {
+            best = mr;
+        }
+        if (gh != null && !gh.downloadUrl().isBlank()) {
+            if (best == null || compareVersions(gh.latestVersion(), best.latestVersion()) > 0) {
+                best = gh;
+            }
+        }
+        if (best != null) {
+            return best;
+        }
+        if (mr != null) return mr;
+        if (gh != null) return gh;
+        return new UpdateInfo(current, current, false, "", "none", "Could not reach Modrinth or GitHub.");
+    }
+
+    public boolean isVersionStaged(String version) {
+        if (version == null || version.isBlank()) return false;
+        try {
+            File updateDir = Bukkit.getUpdateFolderFile();
+            Path marker = updateDir.toPath().resolve(STAGED_MARKER);
+            Path jar = updateDir.toPath().resolve(resolveRunningJarName());
+            if (!Files.isRegularFile(marker) || !Files.isRegularFile(jar)) return false;
+            String staged = Files.readString(marker, StandardCharsets.UTF_8).trim();
+            return compareVersions(staged, version) >= 0;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    public void sendLoginUpdatePrompt(Player player) {
+        if (player == null || !plugin.getConfig().getBoolean("updater.notify-on-join", true)) return;
+        checkForUpdatesAsync(false).thenAccept(info -> {
+            if (info == null || !info.updateAvailable()) return;
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (!player.isOnline()) return;
+                if (isVersionStaged(info.latestVersion())) {
+                    player.sendMessage("§a[BadApple] §7Update §fv" + info.latestVersion()
+                            + " §7is staged in §eplugins/update/ §7— restart the server to apply!");
+                    return;
+                }
+                String dismissed = plugin.getConfig().getString("updater.dismissed-version", "");
+                if (info.latestVersion().equalsIgnoreCase(dismissed)) return;
+
+                Component header = Component.text("✦ BadApple Update Available: ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                        .append(Component.text("v" + info.currentVersion(), NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
+                        .append(Component.text(" → ", NamedTextColor.DARK_GRAY).decoration(TextDecoration.BOLD, false))
+                        .append(Component.text("v" + info.latestVersion(), NamedTextColor.GREEN, TextDecoration.BOLD))
+                        .append(Component.text(" (via " + info.source() + ")", NamedTextColor.DARK_AQUA).decoration(TextDecoration.BOLD, false));
+
+                Component stageBtn = Component.text("[⬇ Stage Update]", NamedTextColor.GREEN, TextDecoration.BOLD)
+                        .clickEvent(ClickEvent.runCommand("/badapple update stage"))
+                        .hoverEvent(HoverEvent.showText(Component.text("Download v" + info.latestVersion() + " into plugins/update/ for next restart", NamedTextColor.GRAY)));
+
+                Component actions = stageBtn;
+                if (sqlStorage != null && sqlStorage.isPostgres()) {
+                    Component netBtn = Component.text("  [🌐 Stage Network]", NamedTextColor.AQUA, TextDecoration.BOLD)
+                            .clickEvent(ClickEvent.runCommand("/badapple update network"))
+                            .hoverEvent(HoverEvent.showText(Component.text("Stage v" + info.latestVersion() + " on all Postgres-connected servers", NamedTextColor.GRAY)));
+                    actions = actions.append(netBtn);
+                }
+                Component dismissBtn = Component.text("  [✖ Dismiss]", NamedTextColor.RED)
+                        .clickEvent(ClickEvent.runCommand("/badapple update dismiss"))
+                        .hoverEvent(HoverEvent.showText(Component.text("Hide login prompt for v" + info.latestVersion(), NamedTextColor.GRAY)));
+                actions = actions.append(dismissBtn);
+
+                player.sendMessage(Component.empty());
+                player.sendMessage(header);
+                player.sendMessage(actions);
+                player.sendMessage(Component.empty());
+            });
         });
     }
 
@@ -135,16 +212,16 @@ public final class BadAppleUpdater {
         }
     }
 
-    public CompletableFuture<String> stageUpdateAsync(Player initiator) {
+    public CompletableFuture<String> stageUpdateAsync(CommandSender initiator) {
         return checkForUpdatesAsync(true).thenApplyAsync(info -> {
             if (info.downloadUrl().isBlank()) {
                 String msg = "§cNo BadApple update JAR found (" + (info.error().isBlank() ? "up to date" : info.error()) + ").";
-                notifyPlayer(initiator, msg);
+                notifySender(initiator, msg);
                 return msg;
             }
             if (!info.updateAvailable()) {
                 String msg = "§aBadApple is already on the latest version (§fv" + info.currentVersion() + "§a).";
-                notifyPlayer(initiator, msg);
+                notifySender(initiator, msg);
                 return msg;
             }
             try {
@@ -166,31 +243,29 @@ public final class BadAppleUpdater {
                     Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
                 }
                 Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                Files.writeString(updateDir.toPath().resolve(STAGED_MARKER), info.latestVersion(), StandardCharsets.UTF_8);
 
                 String ok = "§a✔ Staged BadApple §fv" + info.latestVersion() + " §afrom " + info.source()
                         + " into §eplugins/update/" + jarName + "§a. Restart server to apply!";
-                notifyPlayer(initiator, ok);
+                notifySender(initiator, ok);
                 VerboseLogger.log("UPDATE", ok);
                 return ok;
             } catch (Exception e) {
                 String err = "§c✖ Failed to stage BadApple update: §f" + e.getMessage();
-                notifyPlayer(initiator, err);
+                notifySender(initiator, err);
                 return err;
             }
         });
     }
 
-    public void stageUpdateAcrossNetwork(Player initiator) {
+    public void stageUpdateAcrossNetwork(CommandSender initiator) {
         stageUpdateAsync(initiator);
         if (sqlStorage != null && sqlStorage.isPostgres()) {
             String server = ChatListener.resolveServerLabel(plugin);
-            sqlStorage.publishChat(server, "system", "",
-                    initiator != null ? initiator.getUniqueId().toString() : "SYSTEM",
-                    initiator != null ? initiator.getName() : "SYSTEM",
-                    "", "", "", "UPDATE_BADAPPLE");
-            if (initiator != null) {
-                initiator.sendMessage("§b[Updater] §7Broadcasted update stage request to all connected Postgres servers.");
-            }
+            String actorUuid = initiator instanceof Player p ? p.getUniqueId().toString() : "SYSTEM";
+            String actorName = initiator != null ? initiator.getName() : "SYSTEM";
+            sqlStorage.publishChat(server, "system", "", actorUuid, actorName, "", "", "", "UPDATE_BADAPPLE");
+            notifySender(initiator, "§b[Updater] §7Broadcasted update stage request to all connected Postgres servers.");
         }
     }
 
@@ -204,10 +279,12 @@ public final class BadAppleUpdater {
         return "BadApple.jar";
     }
 
-    private void notifyPlayer(Player player, String msg) {
-        if (player == null) return;
+    private void notifySender(CommandSender sender, String msg) {
+        if (sender == null) return;
         Bukkit.getScheduler().runTask(plugin, () -> {
-            if (player.isOnline()) player.sendMessage(msg);
+            if (!(sender instanceof Player p) || p.isOnline()) {
+                sender.sendMessage(msg);
+            }
         });
     }
 

@@ -3,6 +3,7 @@ package com.krumpy1337.badapple;
 import com.krumpy1337.badapple.Global.ChatListener;
 import com.krumpy1337.badapple.Global.EssentialsCommandBridge;
 import com.krumpy1337.badapple.Global.PendingInputRegistry;
+import com.krumpy1337.badapple.Local.Claims.ClaimManager;
 import com.krumpy1337.badapple.Local.Collectibles.CollectiblesManager;
 import com.krumpy1337.badapple.Local.Collectibles.PetCompanionManager;
 import com.krumpy1337.badapple.Local.Commands.AdminPortalCommand;
@@ -15,6 +16,9 @@ import com.krumpy1337.badapple.Local.Commands.CompassCommand;
 import com.krumpy1337.badapple.Local.Commands.CosmeticsCommand;
 import com.krumpy1337.badapple.Local.Commands.DevMenuCommand;
 import com.krumpy1337.badapple.Local.Commands.EconomyCommand;
+import com.krumpy1337.badapple.Local.Economy.CrateManager;
+import com.krumpy1337.badapple.Local.Economy.JobsManager;
+import com.krumpy1337.badapple.Local.Economy.PlayerWarpManager;
 import com.krumpy1337.badapple.Local.Commands.FlyCommand;
 import com.krumpy1337.badapple.Local.Commands.GamemodeCommand;
 import com.krumpy1337.badapple.Local.Commands.KitManager;
@@ -62,6 +66,10 @@ import com.krumpy1337.badapple.Local.Minigames.MinigameManager;
 import com.krumpy1337.badapple.Local.Minigames.MinigameStudioCommand;
 import com.krumpy1337.badapple.Local.Management.ServerApi;
 import com.krumpy1337.badapple.Local.Management.VerboseLogger;
+import com.krumpy1337.badapple.Local.Moderation.BlockAuditManager;
+import com.krumpy1337.badapple.Local.Studio.HologramManager;
+import com.krumpy1337.badapple.Local.Studio.WorldEditManager;
+import com.krumpy1337.badapple.Local.Worlds.WorldManager;
 import com.krumpy1337.badapple.Local.NPC.NpcManager;
 import com.krumpy1337.badapple.Local.NPC.NpcStudioCommand;
 import com.krumpy1337.badapple.Local.NPC.QuestManager;
@@ -113,8 +121,15 @@ public final class BadApple extends JavaPlugin {
     private DailyPlaytimeManager dailyPlaytimeManager;
     private PetCompanionManager petCompanionManager;
     private CollectiblesManager collectiblesManager;
+    private BlockAuditManager blockAuditManager;
+    private HologramManager hologramManager;
+    private CrateManager crateManager;
     private long serverStartedAt;
     private boolean velocityProxy = false;
+
+    public CrateManager getCrateManager() {
+        return crateManager;
+    }
 
     public static SqlStorage.ServerStatusRecord getServerStatus(String name) {
         if (name == null || name.isBlank()) return null;
@@ -314,6 +329,7 @@ public final class BadApple extends JavaPlugin {
         PluginsMenuCommand pluginsMenuCommand = new PluginsMenuCommand(this, groupManager, adminPortalCommand);
         pluginsMenuCommand.setUpdater(badAppleUpdater);
         badAppleUpdater.checkForUpdatesAsync(false);
+        Bukkit.getScheduler().runTaskTimerAsynchronously(this, () -> badAppleUpdater.checkForUpdatesAsync(true), 36000L, 36000L);
         DevMenuCommand devMenuCommand = new DevMenuCommand(
                 this, groupManager, sqlStorage, serverApi, adminPortalCommand, pluginsMenuCommand);
         PlayerPreferencesMenu preferencesMenu = new PlayerPreferencesMenu(this, groupManager);
@@ -353,7 +369,10 @@ public final class BadApple extends JavaPlugin {
         discordBridge = new DiscordBridge(this);
         DiscordCommand discordCommand = new DiscordCommand(this, discordBridge);
         minigameManager = new MinigameManager(this, groupManager, kitManager);
+        minigameManager.setSqlStorage(sqlStorage);
         MinigameStudioCommand minigameCommand = new MinigameStudioCommand(this, minigameManager, kitManager);
+        playerJoinListener.setMinigameManager(minigameManager);
+        playerJoinListener.setUpdater(badAppleUpdater);
         studioModeManager = new StudioModeManager(this, groupManager);
         modModeManager = new ModModeManager(this, groupManager);
         setupModeManager.setModePeers(studioModeManager, modModeManager, minigameManager);
@@ -468,7 +487,9 @@ public final class BadApple extends JavaPlugin {
         registerCommand("trade", tradeManager);
         registerCommand("ah", auctionHouseManager);
         registerCommand("admin", adminPortalCommand);
-        registerCommand("badapple", new BadAppleAdminCommand(this, groupManager, adminPortalCommand));
+        BadAppleAdminCommand badAppleAdminCommand = new BadAppleAdminCommand(this, groupManager, adminPortalCommand);
+        badAppleAdminCommand.setUpdater(badAppleUpdater);
+        registerCommand("badapple", badAppleAdminCommand);
         registerCommand("dev", devMenuCommand);
         registerCommand("profile", playerProfileMenu);
         registerCommand("pluginmenu", pluginsMenuCommand);
@@ -522,6 +543,44 @@ public final class BadApple extends JavaPlugin {
         registerCommand("studio", studioModeManager);
         registerCommand("mod", modModeManager);
         registerCommand("freeze", modModeManager);
+
+        ClaimManager claimManager = new ClaimManager(this, groupManager);
+        claimManager.setHooks(dailyPlaytimeManager, guildManager);
+        registerCommand("claim", claimManager);
+        registerCommand("unclaim", claimManager);
+        registerCommand("trust", claimManager);
+        registerCommand("untrust", claimManager);
+
+        blockAuditManager = new BlockAuditManager(this, sqlStorage, groupManager);
+        modModeManager.setBlockAuditManager(blockAuditManager);
+        registerCommand("inspect", blockAuditManager);
+        registerCommand("rollback", blockAuditManager);
+        registerCommand("restore", blockAuditManager);
+
+        WorldEditManager worldEditManager = new WorldEditManager(this, groupManager);
+        minigameManager.setWorldEditManager(worldEditManager);
+        registerCommand("wand", worldEditManager);
+        registerCommand("blueprint", worldEditManager);
+
+        hologramManager = new HologramManager(this, sqlStorage, groupManager);
+        PendingInputRegistry.register(hologramManager::hasPendingInput);
+        registerCommand("hologram", hologramManager);
+
+        WorldManager worldManager = new WorldManager(this, groupManager);
+        registerCommand("worlds", worldManager);
+
+        JobsManager jobsManager = new JobsManager(this, groupManager);
+        registerCommand("jobs", jobsManager);
+
+        PlayerWarpManager playerWarpManager = new PlayerWarpManager(this, groupManager);
+        registerCommand("pwarp", playerWarpManager);
+
+        crateManager = new CrateManager(this, sqlStorage, groupManager);
+        crateManager.setClaimManager(claimManager);
+        dailyPlaytimeManager.setCrateManager(crateManager);
+        registerCommand("crates", crateManager);
+
+        studioModeManager.setV26Studios(worldEditManager, hologramManager, worldManager, crateManager);
         registerCommand("chatmenu", chatMenuCommand);
         SetupCommand setupCommand = new SetupCommand(this, groupManager, sqlStorage, nodeyardClient, playerJoinListener);
         PendingInputRegistry.register(setupCommand::hasPendingInput);
@@ -615,8 +674,20 @@ public final class BadApple extends JavaPlugin {
         pm.registerEvents(minigameCommand, this);
         pm.registerEvents(studioModeManager, this);
         pm.registerEvents(modModeManager, this);
+        pm.registerEvents(claimManager, this);
+        pm.registerEvents(blockAuditManager, this);
+        pm.registerEvents(worldEditManager, this);
+        pm.registerEvents(hologramManager, this);
+        pm.registerEvents(worldManager, this);
+        pm.registerEvents(jobsManager, this);
+        pm.registerEvents(playerWarpManager, this);
+        pm.registerEvents(crateManager, this);
         pm.registerEvents(new MenuNavigation(), this);
         serverApi.setExtendedManagers(reportTicketManager, auctionHouseManager, hudStudioCommand, serverBioCommand, discordBridge);
+        serverApi.setV26Managers(badAppleUpdater, claimManager, blockAuditManager, worldManager, hologramManager, minigameManager);
+        worldManager.loadAndMountAll();
+        blockAuditManager.start();
+        hologramManager.loadAndSpawnAll();
         minigameManager.start();
         modModeManager.start();
         discordBridge.sendLifecycle(true, ChatListener.resolveServerLabel(this),
@@ -669,6 +740,8 @@ public final class BadApple extends JavaPlugin {
         if (npcManager != null) npcManager.shutdown();
         if (chunkPreGenerationManager != null) chunkPreGenerationManager.shutdown();
         if (minigameManager != null) minigameManager.shutdown();
+        if (hologramManager != null) hologramManager.shutdown();
+        if (blockAuditManager != null) blockAuditManager.shutdown();
         if (studioModeManager != null) studioModeManager.shutdownAll();
         if (modModeManager != null) modModeManager.shutdownAll();
         if (discordBridge != null) {

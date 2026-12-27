@@ -14,6 +14,8 @@ import com.krumpy1337.badapple.Local.Commands.SpawnCommand;
 import com.krumpy1337.badapple.Local.Commands.TestingCommand;
 import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
 import com.krumpy1337.badapple.Local.GUI.ServerSelector;
+import com.krumpy1337.badapple.Local.Management.BadAppleUpdater;
+import com.krumpy1337.badapple.Local.Minigames.MinigameManager;
 import com.krumpy1337.badapple.Local.NPC.SetupModeManager;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import com.krumpy1337.badapple.Local.Permissions.OpStateManager;
@@ -86,9 +88,19 @@ public class PlayerJoinListener implements Listener {
     private GuildManager guildManager;
     private AchievementManager achievementManager;
     private SetupCommand setupCommand;
+    private BadAppleUpdater badAppleUpdater;
+    private MinigameManager minigameManager;
 
     public void setSetupCommand(SetupCommand setupCommand) {
         this.setupCommand = setupCommand;
+    }
+
+    public void setUpdater(BadAppleUpdater badAppleUpdater) {
+        this.badAppleUpdater = badAppleUpdater;
+    }
+
+    public void setMinigameManager(MinigameManager minigameManager) {
+        this.minigameManager = minigameManager;
     }
 
     public PlayerJoinListener(GroupManager groupManager, CosmeticsCommand cosmeticsCommand,
@@ -226,6 +238,31 @@ public class PlayerJoinListener implements Listener {
                     setupCommand.sendFirstTimeJoinPrompt(player);
                 }
             }, 35L);
+        }
+
+        if (badAppleUpdater != null && (groupManager.isServerOwner(player)
+                || groupManager.isAdminOrHigher(player)
+                || VanillaOpManager.isEffectiveOp(player)
+                || player.hasPermission("badapple.admin"))) {
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (player.isOnline()) {
+                    badAppleUpdater.sendLoginUpdatePrompt(player);
+                }
+            }, 50L);
+        }
+
+        if (minigameManager != null && sqlStorage != null && sqlStorage.isEnabled()) {
+            Bukkit.getScheduler().runTaskLaterAsynchronously(plugin, () -> {
+                String pending = sqlStorage.getSetting("mg_join:" + player.getUniqueId());
+                if (pending == null || !pending.contains(":")) return;
+                String[] parts = pending.split(":", 2);
+                String self = com.krumpy1337.badapple.Global.ChatListener.resolveServerLabel(plugin);
+                if (!parts[0].equalsIgnoreCase(self)) return;
+                sqlStorage.setSetting("mg_join:" + player.getUniqueId(), "");
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (player.isOnline()) minigameManager.joinArena(player, parts[1]);
+                });
+            }, 20L);
         }
     }
 

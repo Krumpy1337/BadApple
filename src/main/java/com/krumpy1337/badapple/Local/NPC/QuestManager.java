@@ -2,6 +2,7 @@ package com.krumpy1337.badapple.Local.NPC;
 
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Global.TextUtil;
+import com.krumpy1337.badapple.Local.Economy.CrateManager;
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
 import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
@@ -516,6 +517,11 @@ public final class QuestManager implements CommandExecutor, Listener, TabComplet
             for (ItemStack drop : overflow.values()) {
                 player.getWorld().dropItemNaturally(player.getLocation(), drop);
             }
+        }
+        var crateMgr = plugin.getCrateManager();
+        if (crateMgr != null) {
+            crateMgr.addKeys(player.getUniqueId(), CrateManager.CrateTier.QUEST, 1);
+            player.sendMessage("§b✔ Bonus: §f+1 Quest Crate Key §7(open with §e/crates§7)!");
         }
         if (q.getRewardPermission() != null && !q.getRewardPermission().isBlank()) {
             groupManager.addUserPermission(player, q.getRewardPermission());

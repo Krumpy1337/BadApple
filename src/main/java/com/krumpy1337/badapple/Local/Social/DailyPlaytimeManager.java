@@ -1,6 +1,7 @@
 package com.krumpy1337.badapple.Local.Social;
 
 import com.krumpy1337.badapple.BadApple;
+import com.krumpy1337.badapple.Local.Economy.CrateManager;
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
 import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
@@ -37,10 +38,15 @@ public final class DailyPlaytimeManager implements CommandExecutor, Listener, Ta
     private final BadApple plugin;
     private final GroupManager groupManager;
     private BukkitTask playtimeTask;
+    private CrateManager crateManager;
 
     public DailyPlaytimeManager(BadApple plugin, GroupManager groupManager) {
         this.plugin = plugin;
         this.groupManager = groupManager;
+    }
+
+    public void setCrateManager(CrateManager crateManager) {
+        this.crateManager = crateManager;
     }
 
     public void start() {
@@ -156,10 +162,13 @@ public final class DailyPlaytimeManager implements CommandExecutor, Listener, Ta
         int newStreak = prevStreak + 1;
         int awarded = groupManager.addCoinsWithBooster(player, DAILY_REWARDS[dayIdx]);
         groupManager.recordDailyClaim(player, today, newStreak);
+        if (crateManager != null) {
+            crateManager.addKeys(player.getUniqueId(), CrateManager.CrateTier.DAILY, 1);
+        }
         groupManager.TabManager();
         player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.9f, 1.3f);
         player.sendMessage("§a§lDAILY CLAIMED! §7Day §e" + (dayIdx + 1) + " §7(Streak: §b" + newStreak
-                + "§7) — §e+" + awarded + " Coins§a!");
+                + "§7) — §e+" + awarded + " Coins" + (crateManager != null ? " §d+ 1 Daily Crate Key" : "") + "§a!");
         openDailyGui(player);
     }
 

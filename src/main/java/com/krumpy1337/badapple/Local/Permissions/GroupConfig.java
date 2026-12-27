@@ -59,7 +59,12 @@ public final class GroupConfig {
             "badapple.god", "badapple.god.other", "badapple.speed", "badapple.time", "badapple.weather",
             "badapple.tphere", "badapple.spawn.other",
             "badapple.discord", "badapple.minigame.play", "badapple.minigame.admin",
-            "badapple.studio", "badapple.modmode", "badapple.freeze"
+            "badapple.studio", "badapple.modmode", "badapple.freeze",
+            "badapple.claim", "badapple.claims.unlimited", "badapple.claims.bypass",
+            "badapple.inspect", "badapple.rollback",
+            "badapple.worldedit", "badapple.hologram", "badapple.worlds",
+            "badapple.jobs", "badapple.jobs.vip", "badapple.pwarp",
+            "badapple.crates", "badapple.crates.admin"
     );
 
     public static final Map<String, DefaultGroupSpec> DEFAULT_GROUPS;
@@ -82,7 +87,7 @@ public final class GroupConfig {
                 "badapple.tpa", "badapple.home", "badapple.warp",
                 "badapple.daily", "badapple.trade", "badapple.ah",
                 "badapple.list", "badapple.rules", "badapple.afk", "badapple.ignore", "badapple.kit",
-                "badapple.minigame.play"
+                "badapple.minigame.play", "badapple.claim", "badapple.jobs", "badapple.pwarp", "badapple.crates"
         ), copperCos));
         g.put("Iron", new DefaultGroupSpec("Iron", "&8[&7Iron&8] &r", "Copper", 400, List.of(
                 "collectible:hat:astronaut_glass"
@@ -93,7 +98,7 @@ public final class GroupConfig {
                 "badapple.workbench", "badapple.hat", "badapple.ptime", "badapple.pweather"
         ), goldCos));
         g.put("Emerald", new DefaultGroupSpec("Emerald", "&8[&aEmerald&8] &r", "Gold", 200, List.of(
-                "badapple.fly", "badapple.tpr",
+                "badapple.fly", "badapple.tpr", "badapple.jobs.vip",
                 "collectible:outfit:emerald_envoy", "collectible:pet:allay_sprite",
                 "badapple.enderchest", "badapple.feed", "badapple.near", "badapple.dispose"
         ), emeraldCos));
@@ -127,7 +132,7 @@ public final class GroupConfig {
         // Builders Track
         g.put("JrBuilder", new DefaultGroupSpec("JrBuilder", "&8[&2Jr. Builder&8] &r", "Diamond", 55, List.of(
                 "badapple.maintenance.bypass", "badapple.gamemode", "badapple.fly", "badapple.tp", "badapple.speed",
-                "badapple.studio",
+                "badapple.studio", "badapple.worldedit", "badapple.hologram",
                 "minecraft.command.gamemode",
                 "worldedit.navigation.*", "worldedit.selection.*"
         ), diamondCos));
@@ -144,7 +149,7 @@ public final class GroupConfig {
         // Moderation Team Track
         g.put("Trainee", new DefaultGroupSpec("Trainee", "&8[&eTrainee&8] &r", "Diamond", 35, List.of(
                 "badapple.staffchat", "badapple.2fa", "badapple.maintenance.bypass", "badapple.tickets",
-                "badapple.seen", "badapple.modmode", "badapple.freeze", "minecraft.command.kick"
+                "badapple.seen", "badapple.modmode", "badapple.freeze", "badapple.inspect", "minecraft.command.kick"
         ), diamondCos));
         g.put("Support", new DefaultGroupSpec("Support", "&8[&9Support&8] &r", "Trainee", 30, List.of(
                 "badapple.tp", "badapple.whois", "badapple.invsee",

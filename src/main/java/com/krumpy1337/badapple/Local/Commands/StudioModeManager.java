@@ -2,6 +2,7 @@ package com.krumpy1337.badapple.Local.Commands;
 
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Local.Collectibles.CollectiblesManager;
+import com.krumpy1337.badapple.Local.Economy.CrateManager;
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
 import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
 import com.krumpy1337.badapple.Local.Listeners.PlayerJoinListener;
@@ -15,6 +16,9 @@ import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import com.krumpy1337.badapple.Local.Permissions.StaffTwoFactorManager;
 import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
 import com.krumpy1337.badapple.Local.PreGeneration.ChunkMenuCommand;
+import com.krumpy1337.badapple.Local.Studio.HologramManager;
+import com.krumpy1337.badapple.Local.Studio.WorldEditManager;
+import com.krumpy1337.badapple.Local.Worlds.WorldManager;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Material;
@@ -83,6 +87,18 @@ public final class StudioModeManager implements CommandExecutor, Listener, TabCo
     private ChunkMenuCommand chunkMenu;
     private SetupCommand setupCommand;
     private AdminPortalCommand adminPortal;
+    private WorldEditManager worldEditManager;
+    private HologramManager hologramManager;
+    private WorldManager worldManager;
+    private CrateManager crateManager;
+
+    public void setV26Studios(WorldEditManager worldEditManager, HologramManager hologramManager,
+                              WorldManager worldManager, CrateManager crateManager) {
+        this.worldEditManager = worldEditManager;
+        this.hologramManager = hologramManager;
+        this.worldManager = worldManager;
+        this.crateManager = crateManager;
+    }
 
     public StudioModeManager(BadApple plugin, GroupManager groupManager) {
         this.plugin = plugin;
@@ -448,8 +464,16 @@ public final class StudioModeManager implements CommandExecutor, Listener, TabCo
 
         inv.setItem(30, GuiItemFactory.createItem(Material.COMPASS, "§9Server Fleet & Deploy (/setup)",
                 List.of("§7Nodeyard cloud deploy, power & linking")));
+        inv.setItem(31, GuiItemFactory.createItem(Material.WOODEN_AXE, "§dWorldEdit & Blueprints",
+                List.of("§7TPS-safe //set, //cyl, //copy & .bablueprint")));
         inv.setItem(32, GuiItemFactory.createItem(Material.COMMAND_BLOCK, "§cAdmin Portal (/admin)",
                 List.of("§7Server mode, OP lock, bridges & toggles")));
+        inv.setItem(33, GuiItemFactory.createItem(Material.END_CRYSTAL, "§b3D Holograms & Leaderboards",
+                List.of("§7TextDisplay holograms & Top-10 boards")));
+        inv.setItem(34, GuiItemFactory.createItem(Material.GRASS_BLOCK, "§aMulti-World Manager (/worlds)",
+                List.of("§7Void worlds, resource worlds & world TP")));
+        inv.setItem(29, GuiItemFactory.createItem(Material.ENDER_CHEST, "§dReward Crates (/crates)",
+                List.of("§7Virtual & physical lobby crate blocks")));
 
         if (MenuNavigation.hasBack(player)) MenuNavigation.placeBackButton(inv, 49, player);
         else inv.setItem(49, GuiItemFactory.createItem(Material.BARRIER, "§cClose", List.of("§7Click to close")));
@@ -512,8 +536,12 @@ public final class StudioModeManager implements CommandExecutor, Listener, TabCo
                 case 22 -> { if (tablistMenu != null) MenuNavigation.navigate(player, "Studio Hub", backToHub, () -> tablistMenu.openMenu(player)); }
                 case 23 -> { if (serverBio != null) MenuNavigation.navigate(player, "Studio Hub", backToHub, () -> serverBio.openMenu(player)); }
                 case 24 -> { if (chunkMenu != null) MenuNavigation.navigate(player, "Studio Hub", backToHub, () -> chunkMenu.openMenu(player)); }
+                case 29 -> { if (crateManager != null) MenuNavigation.navigate(player, "Studio Hub", backToHub, () -> crateManager.openCratesGui(player)); }
                 case 30 -> { if (setupCommand != null) MenuNavigation.navigate(player, "Studio Hub", backToHub, () -> setupCommand.openMainHub(player)); }
+                case 31 -> { if (worldEditManager != null) MenuNavigation.navigate(player, "Studio Hub", backToHub, () -> worldEditManager.openBlueprintsGui(player)); }
                 case 32 -> { if (adminPortal != null) MenuNavigation.navigate(player, "Studio Hub", backToHub, () -> adminPortal.openPortal(player)); }
+                case 33 -> { if (hologramManager != null) MenuNavigation.navigate(player, "Studio Hub", backToHub, () -> hologramManager.openHoloStudio(player)); }
+                case 34 -> { if (worldManager != null) MenuNavigation.navigate(player, "Studio Hub", backToHub, () -> worldManager.openWorldsGui(player)); }
                 case 49 -> player.closeInventory();
                 default -> { }
             }

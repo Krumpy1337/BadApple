@@ -8,6 +8,7 @@ import com.krumpy1337.badapple.Local.Listeners.PlayerJoinListener;
 import com.krumpy1337.badapple.Local.Management.DiscordBridge;
 import com.krumpy1337.badapple.Local.Management.VerboseLogger;
 import com.krumpy1337.badapple.Local.Minigames.MinigameManager;
+import com.krumpy1337.badapple.Local.Moderation.BlockAuditManager;
 import com.krumpy1337.badapple.Local.NPC.SetupModeManager;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
 import com.krumpy1337.badapple.Local.Permissions.StaffTwoFactorManager;
@@ -92,6 +93,7 @@ public final class ModModeManager implements CommandExecutor, Listener, TabCompl
     private PunishMenuCommand punishMenu;
     private ReportTicketManager ticketManager;
     private TpCommand tpCommand;
+    private BlockAuditManager blockAuditManager;
 
     public ModModeManager(BadApple plugin, GroupManager groupManager) {
         this.plugin = plugin;
@@ -115,6 +117,10 @@ public final class ModModeManager implements CommandExecutor, Listener, TabCompl
         this.punishMenu = punishMenu;
         this.ticketManager = ticketManager;
         this.tpCommand = tpCommand;
+    }
+
+    public void setBlockAuditManager(BlockAuditManager blockAuditManager) {
+        this.blockAuditManager = blockAuditManager;
     }
 
     public void start() {
@@ -346,9 +352,10 @@ public final class ModModeManager implements CommandExecutor, Listener, TabCompl
                 List.of("§7Right-click: §fTeleport to next player",
                         "§7Shift+Right-click: §eOpen Teleport Menu")));
         inv.setItem(1, makeTool(Material.BOOK, false, "inspect",
-                "§e🔍 Inspect Player Profile",
+                "§e🔍 Inspect Player & Block History",
                 List.of("§7Right-click player: §fOpen Staff /profile",
-                        "§7Right-click air: §eInspect nearest / Teleport")));
+                        "§7Click block/chest: §bView block audit history",
+                        "§7Right-click air: §eInspect nearest player")));
         inv.setItem(2, makeTool(Material.CHEST, false, "invsee",
                 "§6📦 Inspect Inventory / EnderChest",
                 List.of("§7Right-click player: §fOpen Inventory",
@@ -473,6 +480,16 @@ public final class ModModeManager implements CommandExecutor, Listener, TabCompl
 
         event.setCancelled(true);
         Action action = event.getAction();
+        boolean isBlockClick = (action == Action.LEFT_CLICK_BLOCK || action == Action.RIGHT_CLICK_BLOCK) && event.getClickedBlock() != null;
+        if ("inspect".equals(tool) && isBlockClick && blockAuditManager != null) {
+            long now = System.currentTimeMillis();
+            long prev = lastInteractAt.getOrDefault(player.getUniqueId(), 0L);
+            if (now - prev >= 200L) {
+                lastInteractAt.put(player.getUniqueId(), now);
+                blockAuditManager.inspectBlock(player, event.getClickedBlock().getLocation());
+            }
+            return;
+        }
         if (action != Action.RIGHT_CLICK_AIR && action != Action.RIGHT_CLICK_BLOCK) return;
 
         long now = System.currentTimeMillis();

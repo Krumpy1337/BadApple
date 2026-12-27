@@ -73,6 +73,10 @@ public final class HelpCommand implements CommandExecutor, TabCompleter, Listene
             new HelpEntry("/tpr", "/tpr", "Randomly teleport into the wild", "badapple.tpr", "general", false),
             new HelpEntry("/kit", "/kit [name]", "Open the Kits GUI or claim a kit", "badapple.kit", "general", false),
             new HelpEntry("/play", "/play [arena]", "Browse and join BadApple minigames", "badapple.minigame.play", "general", false),
+            new HelpEntry("/claim", "/claim [view|trust|untrust|buy]", "Claim & protect chunks for your base", "badapple.claim", "general", false),
+            new HelpEntry("/jobs", "/jobs [join|leave <job>]", "Earn Coins from mining, farming, hunting & building", "badapple.jobs", "general", false),
+            new HelpEntry("/pwarp", "/pwarp [set <name>|del <name>]", "Browse or advertise player shops & warps", "badapple.pwarp", "general", false),
+            new HelpEntry("/crates", "/crates", "Open Daily, Quest & Mythic reward crates", "badapple.crates", "general", false),
             new HelpEntry("/workbench", "/workbench", "Open a portable crafting table", "badapple.workbench", "general", false),
             new HelpEntry("/enderchest", "/enderchest", "Open your ender chest anywhere", "badapple.enderchest", "general", false),
             new HelpEntry("/hat", "/hat", "Wear your held item as a hat", "badapple.hat", "general", false),
@@ -93,6 +97,8 @@ public final class HelpCommand implements CommandExecutor, TabCompleter, Listene
             new HelpEntry("/2fa", "/2fa <status|set <pin>|change|toggle|reset>", "Manage staff 2FA PIN verification", "badapple.2fa", "staff", false),
             new HelpEntry("/mod", "/mod [on|off]", "Toggle vanished Moderation hotbar mode", "badapple.modmode", "staff", false),
             new HelpEntry("/freeze", "/freeze <player>", "Freeze or unfreeze a player for moderation", "badapple.freeze", "staff", false),
+            new HelpEntry("/inspect", "/inspect", "Toggle block & chest audit inspector", "badapple.inspect", "staff", false),
+            new HelpEntry("/rollback", "/rollback <player|*> <time> [radius]", "Roll back griefed blocks & restore with /restore", "badapple.rollback", "staff", false),
             new HelpEntry("/tphere", "/tphere <player>", "Summon a player to your location", "badapple.tphere", "staff", false),
             new HelpEntry("/invsee", "/invsee <player>", "Inspect a player's inventory", "badapple.invsee", "staff", false),
             new HelpEntry("/seen", "/seen <player>", "Check when a player was last online", "badapple.seen", "staff", false),
@@ -125,7 +131,10 @@ public final class HelpCommand implements CommandExecutor, TabCompleter, Listene
             new HelpEntry("/badapple", "/badapple <reload|version|admin>", "Reload config/storage or check plugin version", "badapple.admin", "admin", false),
             new HelpEntry("/dev", "/dev", "Open the Developer Console (SQL, JVM, worlds, API)", "badapple.dev", "admin", false),
             new HelpEntry("/discord", "/discord <status|toggle|relay|setwebhook|test>", "Manage the Discord webhook bridge", "badapple.discord", "admin", false),
-            new HelpEntry("/minigame", "/minigame [studio|create|edit|wand]", "Open the Custom Minigames Builder Studio", "badapple.minigame.admin", "admin", false)
+            new HelpEntry("/minigame", "/minigame [studio|create|edit|wand|snapshot]", "Open the Custom Minigames Builder Studio", "badapple.minigame.admin", "admin", false),
+            new HelpEntry("//wand", "//set, //replace, //cyl, //sphere, //copy, //paste", "Native TPS-safe WorldEdit & .bablueprint schematics", "badapple.worldedit", "admin", false),
+            new HelpEntry("/hologram", "/hologram [create|leaderboard|movehere|delete]", "Create 3D floating holograms & Top-10 boards", "badapple.hologram", "admin", false),
+            new HelpEntry("/worlds", "/worlds [create|tp|unload|reset-resource]", "Manage void, flat, normal & resource worlds", "badapple.worlds", "admin", false)
     );
 
     private final BadApple plugin;

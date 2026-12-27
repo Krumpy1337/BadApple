@@ -31,6 +31,17 @@ security:
 debug:
   verbose: false
 
+# Automatic update checker & login prompts (Modrinth + GitHub Releases)
+updater:
+  notify-on-join: true
+  dismissed-version: ""
+
+# Built-in WorldEdit & Player Warps limits
+worldedit:
+  max-blocks: 200000
+pwarp:
+  create-cost: 250
+
 # Server List Bio (MOTD) & Player Count settings (synced across Postgres when enabled)
 server-bio:
   enabled: true

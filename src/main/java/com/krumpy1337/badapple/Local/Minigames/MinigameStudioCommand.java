@@ -1,10 +1,14 @@
 package com.krumpy1337.badapple.Local.Minigames;
 
+import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
 import com.krumpy1337.badapple.BadApple;
+import com.krumpy1337.badapple.Global.ChatListener;
 import com.krumpy1337.badapple.Local.Commands.KitManager;
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
 import com.krumpy1337.badapple.Local.GUI.MenuNavigation;
 import com.krumpy1337.badapple.Local.Permissions.VanillaOpManager;
+import com.krumpy1337.badapple.Local.Storage.SqlStorage;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
@@ -27,11 +31,15 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -211,6 +219,13 @@ public final class MinigameStudioCommand implements CommandExecutor, TabComplete
                 if (args.length < 2) player.sendMessage("§cUsage: /minigame stop <arena>");
                 else player.sendMessage(manager.forceStop(args[1]) ? "§eStopped match." : "§cNo active match.");
             }
+            case "snapshot" -> {
+                if (!isAdmin(player)) { player.sendMessage("§cNo permission."); return true; }
+                if (args.length < 2) player.sendMessage("§cUsage: /minigame snapshot <arena>");
+                else player.sendMessage(manager.saveArenaSnapshot(args[1])
+                        ? "§a✔ Saved .bablueprint snapshot for §f" + args[1] + "§a (auto-restores after matches)."
+                        : "§cFailed: set arena Pos1 & Pos2 with /minigame wand first.");
+            }
             default -> openPlayMenu(player);
         }
         return true;
@@ -253,6 +268,40 @@ public final class MinigameStudioCommand implements CommandExecutor, TabComplete
                             "§7State: §f" + state,
                             "§7Reward: §e" + arena.getRewardCoins() + " Coins",
                             "§aClick to join!")));
+        }
+        String selfServer = ChatListener.resolveServerLabel(plugin);
+        SqlStorage sql = manager.getSqlStorage();
+        if (sql != null && sql.isEnabled()) {
+            Gson gson = new Gson();
+            long cutoff = System.currentTimeMillis() - 60_000L;
+            for (var entry : sql.loadAllSettings().entrySet()) {
+                if (!entry.getKey().startsWith("mg_catalog:")) continue;
+                String remoteServer = entry.getKey().substring("mg_catalog:".length());
+                if (remoteServer.equalsIgnoreCase(selfServer)) continue;
+                try {
+                    List<Map<String, Object>> rows = gson.fromJson(entry.getValue(), new TypeToken<List<Map<String, Object>>>() {}.getType());
+                    if (rows == null) continue;
+                    for (Map<String, Object> r : rows) {
+                        if (idx >= GuiItemFactory.CONTENT_SLOTS_54.length) break;
+                        long upd = r.get("updatedAt") instanceof Number n ? n.longValue() : 0L;
+                        if (upd < cutoff) continue;
+                        String id = String.valueOf(r.get("id"));
+                        String mode = String.valueOf(r.get("mode"));
+                        String state = String.valueOf(r.get("state"));
+                        int pCount = r.get("players") instanceof Number n ? n.intValue() : 0;
+                        int maxP = r.get("maxPlayers") instanceof Number n ? n.intValue() : 16;
+                        int reward = r.get("rewardCoins") instanceof Number n ? n.intValue() : 0;
+                        inv.setItem(GuiItemFactory.CONTENT_SLOTS_54[idx++], GuiItemFactory.createItem(
+                                Material.ENDER_PEARL,
+                                "§d[" + remoteServer + "] §b" + id,
+                                List.of("§7Mode: §f" + mode,
+                                        "§7Players: §e" + pCount + "§7/§e" + maxP,
+                                        "§7State: §f" + state,
+                                        "§7Reward: §e" + reward + " Coins",
+                                        "§aClick to warp to §b" + remoteServer + " §a& join!")));
+                    }
+                } catch (Exception ignored) { }
+            }
         }
         if (idx == 0) {
             inv.setItem(22, GuiItemFactory.createItem(Material.BARRIER, "§cNo Minigames Ready",
@@ -318,6 +367,9 @@ public final class MinigameStudioCommand implements CommandExecutor, TabComplete
         inv.setItem(32, GuiItemFactory.createItem(Material.BLAZE_ROD, "§bGet Bounds Wand",
                 List.of("§7Pos1: " + (a.getPos1() != null ? "§aSet" : "§eUnset"),
                         "§7Pos2: " + (a.getPos2() != null ? "§aSet" : "§eUnset"))));
+        inv.setItem(33, GuiItemFactory.createItem(Material.MAP, "§dSave Blueprint Snapshot",
+                List.of("§7Snapshots Pos1..Pos2 into .bablueprint",
+                        "§7Auto-regenerates arena after each match")));
 
         inv.setItem(46, GuiItemFactory.createItem(Material.LIME_CONCRETE, "§aForce Start Match", List.of("§7Start waiting match now")));
         inv.setItem(47, GuiItemFactory.createItem(Material.ORANGE_CONCRETE, "§eStop Match", List.of("§7Stop active match")));
@@ -344,6 +396,18 @@ public final class MinigameStudioCommand implements CommandExecutor, TabComplete
             if (slot == 45 && manager.isInMatch(player)) { manager.leaveArena(player, true); player.closeInventory(); return; }
             @SuppressWarnings("deprecation")
             String name = ChatColor.stripColor(item.getItemMeta().getDisplayName());
+            if (name != null && name.startsWith("[") && name.contains("] ")) {
+                int end = name.indexOf("] ");
+                String remoteServer = name.substring(1, end).trim();
+                String arenaId = name.substring(end + 2).trim();
+                player.closeInventory();
+                SqlStorage sql = manager.getSqlStorage();
+                if (sql != null && sql.isEnabled()) {
+                    sql.setSetting("mg_join:" + player.getUniqueId(), remoteServer + ":" + arenaId);
+                }
+                connectToVelocityServer(player, remoteServer);
+                return;
+            }
             if (name != null && manager.getArena(name) != null) {
                 player.closeInventory();
                 manager.joinArena(player, name);
@@ -416,6 +480,12 @@ public final class MinigameStudioCommand implements CommandExecutor, TabComplete
             }
             case 31 -> a.setGoalLocation(player.getLocation().clone());
             case 32 -> { giveWand(player, a.getId()); return; }
+            case 33 -> {
+                player.sendMessage(manager.saveArenaSnapshot(a.getId())
+                        ? "§a✔ Saved .bablueprint snapshot for §f" + a.getId() + "§a!"
+                        : "§cSet Pos1 & Pos2 with the Bounds Wand first.");
+                return;
+            }
             case 46 -> { player.sendMessage(manager.forceStart(a.getId()) ? "§aForce-started." : "§cNeed waiting players."); return; }
             case 47 -> { player.sendMessage(manager.forceStop(a.getId()) ? "§eStopped match." : "§cNot running."); return; }
             case 49 -> { openStudio(player); return; }
@@ -448,6 +518,22 @@ public final class MinigameStudioCommand implements CommandExecutor, TabComplete
             return manager.getArenas().stream().map(MinigameArena::getId).toList();
         }
         return Collections.emptyList();
+    }
+
+    private void connectToVelocityServer(Player player, String targetServer) {
+        if (!plugin.isVelocityProxy()) {
+            player.sendMessage("§cVelocity proxy integration is not enabled on this server.");
+            return;
+        }
+        try (ByteArrayOutputStream baos = new ByteArrayOutputStream();
+             DataOutputStream out = new DataOutputStream(baos)) {
+            out.writeUTF("Connect");
+            out.writeUTF(targetServer);
+            player.sendPluginMessage(plugin, "BungeeCord", baos.toByteArray());
+            player.sendMessage("§d[Minigames] §7Connecting to §b" + targetServer + "§7...");
+        } catch (Exception e) {
+            player.sendMessage("§cFailed to connect to " + targetServer + ": " + e.getMessage());
+        }
     }
 
     private static final class PlayHolder implements InventoryHolder {

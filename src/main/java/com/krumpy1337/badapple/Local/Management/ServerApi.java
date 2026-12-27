@@ -8,10 +8,13 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
 import com.krumpy1337.badapple.BadApple;
 import com.krumpy1337.badapple.Global.ChatListener;
+import com.krumpy1337.badapple.Local.Claims.ClaimManager;
 import com.krumpy1337.badapple.Local.Commands.BroadcastCommand;
 import com.krumpy1337.badapple.Local.Commands.HudStudioCommand;
 import com.krumpy1337.badapple.Local.Commands.ReportTicketManager;
 import com.krumpy1337.badapple.Local.Commands.ServerBioCommand;
+import com.krumpy1337.badapple.Local.Minigames.MinigameManager;
+import com.krumpy1337.badapple.Local.Moderation.BlockAuditManager;
 import com.krumpy1337.badapple.Local.Social.AuctionHouseManager;
 import com.krumpy1337.badapple.Local.Permissions.GroupConfig;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
@@ -19,6 +22,8 @@ import com.krumpy1337.badapple.Local.Permissions.PermissionManager;
 import com.krumpy1337.badapple.Local.Permissions.VanishManager;
 import com.krumpy1337.badapple.Local.PreGeneration.ChunkPreGenerationManager;
 import com.krumpy1337.badapple.Local.Storage.SqlStorage;
+import com.krumpy1337.badapple.Local.Studio.HologramManager;
+import com.krumpy1337.badapple.Local.Worlds.WorldManager;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.bukkit.BanList;
@@ -73,6 +78,12 @@ public final class ServerApi {
     private volatile HudStudioCommand hudStudio;
     private volatile ServerBioCommand serverBio;
     private volatile DiscordBridge discordBridge;
+    private volatile BadAppleUpdater badAppleUpdater;
+    private volatile ClaimManager claimManager;
+    private volatile BlockAuditManager blockAuditManager;
+    private volatile WorldManager worldManager;
+    private volatile HologramManager hologramManager;
+    private volatile MinigameManager minigameManager;
     private HttpServer server;
     private ExecutorService executor;
     private volatile byte[] keyHash;
@@ -106,6 +117,16 @@ public final class ServerApi {
         this.hudStudio = hudStudio;
         this.serverBio = serverBio;
         this.discordBridge = discordBridge;
+    }
+
+    public void setV26Managers(BadAppleUpdater updater, ClaimManager claimManager, BlockAuditManager blockAuditManager,
+                               WorldManager worldManager, HologramManager hologramManager, MinigameManager minigameManager) {
+        this.badAppleUpdater = updater;
+        this.claimManager = claimManager;
+        this.blockAuditManager = blockAuditManager;
+        this.worldManager = worldManager;
+        this.hologramManager = hologramManager;
+        this.minigameManager = minigameManager;
     }
 
     public boolean isEnabled() {
@@ -236,6 +257,12 @@ public final class ServerApi {
                     case "/v1/hud" -> sendJson(exchange, 200, runSync(this::hudInfo));
                     case "/v1/motd" -> sendJson(exchange, 200, runSync(this::motdInfo));
                     case "/v1/discord" -> sendJson(exchange, 200, runSync(this::discordInfo));
+                    case "/v1/updater" -> sendJson(exchange, 200, updaterInfo());
+                    case "/v1/claims" -> sendJson(exchange, 200, runSync(() -> claimManager != null ? claimManager.getSummary() : mapOf("totalClaims", 0)));
+                    case "/v1/audit" -> sendJson(exchange, 200, auditQueryInfo(exchange.getRequestURI().getRawQuery()));
+                    case "/v1/worlds" -> sendJson(exchange, 200, runSync(() -> mapOf("worlds", worldManager != null ? worldManager.getSummary() : List.of())));
+                    case "/v1/holograms" -> sendJson(exchange, 200, runSync(() -> mapOf("holograms", hologramManager != null ? hologramManager.getSummary() : List.of())));
+                    case "/v1/minigames" -> sendJson(exchange, 200, runSync(() -> mapOf("arenas", minigameManager != null ? minigameManager.getSummary() : List.of())));
                     default -> sendJson(exchange, 404, mapOf("error", "not_found"));
                 }
             } else if ("POST".equals(method)) {
@@ -509,8 +536,72 @@ public final class ServerApi {
                 "relayLifecycle", plugin.getConfig().getBoolean("discord.relay-lifecycle", true));
     }
 
+    private Map<String, Object> updaterInfo() {
+        String current = plugin.getPluginMeta().getVersion();
+        if (badAppleUpdater == null) {
+            return mapOf("currentVersion", current, "latestVersion", current, "updateAvailable", false, "staged", false);
+        }
+        BadAppleUpdater.UpdateInfo info = badAppleUpdater.getCachedInfo();
+        if (info == null) {
+            info = badAppleUpdater.checkForUpdatesAsync(false).join();
+        }
+        return mapOf(
+                "currentVersion", info.currentVersion(),
+                "latestVersion", info.latestVersion(),
+                "updateAvailable", info.updateAvailable(),
+                "source", info.source(),
+                "downloadUrl", info.downloadUrl(),
+                "staged", badAppleUpdater.isVersionStaged(info.latestVersion()),
+                "error", info.error());
+    }
+
+    private Map<String, Object> auditQueryInfo(String rawQuery) {
+        if (sqlStorage == null || !sqlStorage.isEnabled()) {
+            return mapOf("enabled", false, "rows", List.of());
+        }
+        if (blockAuditManager != null) {
+            blockAuditManager.flushOnce();
+        }
+        int limit = 50;
+        String actor = null;
+        if (rawQuery != null && !rawQuery.isBlank()) {
+            for (String pair : rawQuery.split("&")) {
+                String[] kv = pair.split("=", 2);
+                if (kv.length != 2) continue;
+                if ("limit".equalsIgnoreCase(kv[0])) {
+                    try { limit = Math.max(1, Math.min(200, Integer.parseInt(kv[1]))); } catch (NumberFormatException ignored) { }
+                } else if ("player".equalsIgnoreCase(kv[0])) {
+                    actor = java.net.URLDecoder.decode(kv[1], StandardCharsets.UTF_8);
+                }
+            }
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (SqlStorage.BlockAuditRecord r : sqlStorage.queryRecentBlockAudit(actor, limit)) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", r.id());
+            m.put("world", r.worldName());
+            m.put("x", r.x());
+            m.put("y", r.y());
+            m.put("z", r.z());
+            m.put("actor", r.actorName());
+            m.put("action", r.action());
+            m.put("oldType", r.oldType());
+            m.put("newType", r.newType());
+            m.put("detail", r.detail());
+            m.put("rolledBack", r.rolledBack());
+            m.put("createdAt", r.createdAt());
+            rows.add(m);
+        }
+        return mapOf("enabled", true, "rows", rows);
+    }
+
     private Object mutate(String path, JsonObject input) {
         return switch (path) {
+            case "/v1/updater/stage" -> {
+                if (badAppleUpdater == null) throw new IllegalStateException("updater_unavailable");
+                String result = badAppleUpdater.stageUpdateAsync((org.bukkit.command.CommandSender) null).join();
+                yield mapOf("message", result);
+            }
             case "/v1/groups/create" -> {
                 String name = requiredString(input, "name");
                 if (groups.groupExists(name)) throw new IllegalArgumentException("group_already_exists");

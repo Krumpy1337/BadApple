@@ -1,10 +1,15 @@
 package com.krumpy1337.badapple.Local.Minigames;
 
+import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
 import com.krumpy1337.badapple.BadApple;
+import com.krumpy1337.badapple.Global.ChatListener;
 import com.krumpy1337.badapple.Global.TextUtil;
 import com.krumpy1337.badapple.Local.Commands.KitManager;
 import com.krumpy1337.badapple.Local.GUI.GuiItemFactory;
 import com.krumpy1337.badapple.Local.Permissions.GroupManager;
+import com.krumpy1337.badapple.Local.Storage.SqlStorage;
+import com.krumpy1337.badapple.Local.Studio.WorldEditManager;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.title.Title;
 import org.bukkit.Bukkit;
@@ -97,6 +102,9 @@ public final class MinigameManager implements Listener {
     private final Map<UUID, SavedPlayerState> savedStates = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> lastDamager = new ConcurrentHashMap<>();
     private BukkitTask tickTask;
+    private BukkitTask catalogTask;
+    private WorldEditManager worldEditManager;
+    private SqlStorage sqlStorage;
 
     public MinigameManager(BadApple plugin, GroupManager groupManager, KitManager kitManager) {
         this.plugin = plugin;
@@ -105,6 +113,23 @@ public final class MinigameManager implements Listener {
         this.file = new File(plugin.getDataFolder(), "minigames.yml");
         instance = this;
         load();
+    }
+
+    public void setWorldEditManager(WorldEditManager worldEditManager) {
+        this.worldEditManager = worldEditManager;
+    }
+
+    public void setSqlStorage(SqlStorage sqlStorage) {
+        this.sqlStorage = sqlStorage;
+    }
+
+    public SqlStorage getSqlStorage() {
+        return sqlStorage;
+    }
+
+    public boolean saveArenaSnapshot(String arenaId) {
+        MinigameArena arena = getArena(arenaId);
+        return arena != null && worldEditManager != null && worldEditManager.saveArenaBlueprint(arena);
     }
 
     public static boolean isBypassingRegionProtection(Player player, Location loc) {
@@ -120,12 +145,20 @@ public final class MinigameManager implements Listener {
     public void start() {
         if (tickTask != null) tickTask.cancel();
         tickTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickAll, 20L, 20L);
+        if (catalogTask != null) catalogTask.cancel();
+        if (sqlStorage != null && sqlStorage.isEnabled()) {
+            catalogTask = Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, this::publishCatalogSnapshot, 40L, 100L);
+        }
     }
 
     public void shutdown() {
         if (tickTask != null) {
             tickTask.cancel();
             tickTask = null;
+        }
+        if (catalogTask != null) {
+            catalogTask.cancel();
+            catalogTask = null;
         }
         for (UUID uuid : new ArrayList<>(playerArena.keySet())) {
             Player p = Bukkit.getPlayer(uuid);
@@ -427,6 +460,9 @@ public final class MinigameManager implements Listener {
             groupManager.addCoins(winner, m.arena.getRewardCoins());
             winner.sendMessage("§a✔ You won §e+" + m.arena.getRewardCoins() + " Coins§a!");
         }
+        if (winner != null) {
+            recordWin(winner);
+        }
         for (UUID u : m.participants) {
             Player p = Bukkit.getPlayer(u);
             if (p != null) {
@@ -454,11 +490,72 @@ public final class MinigameManager implements Listener {
     }
 
     private void restoreBlocks(ArenaMatch m) {
-        if (m.modifiedBlocks.isEmpty()) return;
-        for (var e : m.modifiedBlocks.entrySet()) {
-            e.getKey().getBlock().setBlockData(e.getValue(), false);
+        if (!m.modifiedBlocks.isEmpty()) {
+            for (var e : m.modifiedBlocks.entrySet()) {
+                e.getKey().getBlock().setBlockData(e.getValue(), false);
+            }
+            m.modifiedBlocks.clear();
         }
-        m.modifiedBlocks.clear();
+        if (worldEditManager != null) {
+            worldEditManager.restoreArenaBlueprint(m.arena);
+        }
+    }
+
+    private void recordWin(Player winner) {
+        if (sqlStorage == null || !sqlStorage.isEnabled() || winner == null) return;
+        String name = winner.getName();
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            Gson gson = new Gson();
+            String raw = sqlStorage.getSetting("minigame_wins");
+            Map<String, Integer> map = new LinkedHashMap<>();
+            if (raw != null && !raw.isBlank()) {
+                try {
+                    Map<String, Integer> parsed = gson.fromJson(raw, new TypeToken<Map<String, Integer>>() {}.getType());
+                    if (parsed != null) map.putAll(parsed);
+                } catch (Exception ignored) { }
+            }
+            map.merge(name, 1, Integer::sum);
+            sqlStorage.setSetting("minigame_wins", gson.toJson(map));
+        });
+    }
+
+    private void publishCatalogSnapshot() {
+        if (sqlStorage == null || !sqlStorage.isEnabled()) return;
+        String serverLabel = ChatListener.resolveServerLabel(plugin);
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (MinigameArena arena : arenas.values()) {
+            if (!arena.isEnabled() || !arena.isReady()) continue;
+            ArenaMatch m = matches.get(arena.getId());
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("server", serverLabel);
+            row.put("id", arena.getId());
+            row.put("mode", arena.getMode().name());
+            row.put("state", m != null ? m.state.name() : "IDLE");
+            row.put("players", m != null ? m.participants.size() : 0);
+            row.put("maxPlayers", arena.getMaxPlayers());
+            row.put("rewardCoins", arena.getRewardCoins());
+            row.put("updatedAt", System.currentTimeMillis());
+            list.add(row);
+        }
+        sqlStorage.setSetting("mg_catalog:" + serverLabel, new Gson().toJson(list));
+    }
+
+    public List<Map<String, Object>> getSummary() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (MinigameArena a : arenas.values()) {
+            ArenaMatch m = matches.get(a.getId());
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", a.getId());
+            row.put("mode", a.getMode().name());
+            row.put("enabled", a.isEnabled());
+            row.put("ready", a.isReady());
+            row.put("state", m != null ? m.state.name() : "IDLE");
+            row.put("players", m != null ? m.participants.size() : 0);
+            row.put("maxPlayers", a.getMaxPlayers());
+            row.put("rewardCoins", a.getRewardCoins());
+            out.add(row);
+        }
+        return out;
     }
 
     private void eliminatePlayer(ArenaMatch m, Player victim, Player killer) {

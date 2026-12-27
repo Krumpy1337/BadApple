@@ -2,14 +2,22 @@
   <img src="assets/banner.png" alt="BadApple Banner" width="100%" />
 </p>
 
-# BadApple v2.5.0
+# BadApple v2.6.0
 
 [![Java 25](https://img.shields.io/badge/Java-25-orange.svg)](https://adoptium.net/)
 [![Paper 26.4.1](https://img.shields.io/badge/Paper-26.4.1-blue.svg)](https://papermc.io/)
 [![Velocity Network](https://img.shields.io/badge/Proxy-Velocity-00bcd4.svg)](https://papermc.io/software/velocity)
 [![HTTP API v1](https://img.shields.io/badge/HTTP%20API-v1-4caf50.svg)](docs/API.md)
 
-**BadApple** is an all-in-one, GUI-first **Paper / Purpur / Velocity** network management suite. It replaces EssentialsX, LuckPerms, Citizens, AuctionHouse, Scoreboard/BossBar plugins, and WorldGuard spawn regions with a single zero-dependency jar covering **`/setup` server fleet & Nodeyard lifecycle/cloud deployment**, **real-time PostgreSQL `LISTEN/NOTIFY`**, **cross-server moderation & `/tickets`**, **native SQL `/home` / `/warp` / `/tpa` / `/back` / `/regions`**, **`/hud` Scoreboard & BossBar Studio**, **`/daily`, `/playtime`, `/trade`, `/ah` Auction House**, **`/worldsetup` & `/npc` Studio**, **`/myprofile` & cross-server Friends/Parties/Guilds**, **`/collectibles` & custom Lobby pets**, **`/chatmenu`**, **`/serverbio` & `/tablist`**, **Modrinth `/plugins` + 1-click self-updater**, **Staff `/2fa` & OP lock**, and an **authenticated HTTP API v1**.
+**BadApple** is an all-in-one, GUI-first **Paper / Purpur / Velocity** network management suite. It replaces EssentialsX, LuckPerms, Citizens, GriefPrevention, CoreProtect, WorldEdit, DecentHolograms, Multiverse, Jobs, AuctionHouse, Scoreboard/BossBar plugins, and WorldGuard spawn regions with a single zero-dependency jar covering:
+- **Modrinth + GitHub Self-Updater & Login Update Prompt** (`/badapple update <check|stage|network|dismiss>` with clickable Adventure prompt on admin join)
+- **Player Land Claims (`/claim`, `/trust`, `/unclaim`)** with Guild sharing, particle borders & Coin-unlockable chunk slots
+- **Async Block & Chest Audit + Grief Rollback (`/inspect`, `/rollback`, `/restore`)** integrated into `/mod` hotbar
+- **Native TPS-Safe WorldEdit (`//wand`, `//set`, `//replace`, `//cyl`, `//sphere`, `//copy`, `//paste`, `//rotate`, `//undo`, `//redo`)** & compressed `.bablueprint` arena auto-regeneration
+- **3D Floating Holograms & Auto-Updating Top-10 Leaderboards (`/hologram`)** using Paper `TextDisplay`/`ItemDisplay`
+- **Multi-World & Auto-Resetting Resource World Manager (`/worlds`)** with built-in Void World generator
+- **SMP Economy Loop (`/jobs`, `/pwarp`, `/crates`)** + **Cross-Server `/play` Minigame Matchmaking**
+- **`/setup` Nodeyard fleet deployer**, **`/studio` & `/mod` hotbars**, **`/worldsetup` & `/npc`**, **Postgres `LISTEN/NOTIFY`**, **HTTP API v1**, and **Discord Bridge**.
 
 ---
 

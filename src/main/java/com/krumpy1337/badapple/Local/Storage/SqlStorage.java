@@ -108,6 +108,11 @@ public final class SqlStorage {
                                 int price, String status, String buyerUuid, String buyerName,
                                 boolean sellerClaimed, boolean itemClaimed, long expiresAt, long createdAt) {}
 
+    public record BlockAuditRecord(long id, String worldName, int x, int y, int z,
+                                   String actorUuid, String actorName, String action,
+                                   String oldType, String oldData, String newType, String newData,
+                                   String detail, boolean rolledBack, long createdAt) {}
+
     public record PoolStats(String type, int active, int idle, int total, int waiting) {}
 
     public SqlStorage(com.krumpy1337.badapple.BadApple plugin) {
@@ -2358,6 +2363,206 @@ public final class SqlStorage {
                 rs.getBoolean("item_claimed"),
                 rs.getLong("expires_at"),
                 rs.getLong("created_at"));
+    }
+
+    public void initBlockAuditTable() {
+        if (!available) return;
+        String idCol = "postgres".equals(type) ? "BIGSERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT";
+        try (Connection conn = dataSource.getConnection(); Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE IF NOT EXISTS badapple_block_audit ("
+                    + "id " + idCol + ", "
+                    + "world_name VARCHAR(64) NOT NULL, "
+                    + "x INT NOT NULL, y INT NOT NULL, z INT NOT NULL, "
+                    + "actor_uuid VARCHAR(40), actor_name VARCHAR(40) NOT NULL, "
+                    + "action VARCHAR(24) NOT NULL, "
+                    + "old_type VARCHAR(64), old_data TEXT, "
+                    + "new_type VARCHAR(64), new_data TEXT, "
+                    + "detail VARCHAR(180), "
+                    + "rolled_back INT NOT NULL DEFAULT 0, "
+                    + "created_at BIGINT NOT NULL)");
+            st.execute("CREATE INDEX IF NOT EXISTS idx_ba_audit_xyz ON badapple_block_audit (world_name, x, y, z, created_at)");
+            st.execute("CREATE INDEX IF NOT EXISTS idx_ba_audit_actor ON badapple_block_audit (actor_name, created_at)");
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to initialize badapple_block_audit table", e);
+        }
+    }
+
+    public void insertBlockAuditBatch(List<BlockAuditRecord> rows) {
+        if (!available || rows == null || rows.isEmpty()) return;
+        String sql = "INSERT INTO badapple_block_audit "
+                + "(world_name, x, y, z, actor_uuid, actor_name, action, old_type, old_data, new_type, new_data, detail, rolled_back, created_at) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        try (Connection conn = dataSource.getConnection()) {
+            boolean prevAuto = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                for (BlockAuditRecord r : rows) {
+                    ps.setString(1, r.worldName());
+                    ps.setInt(2, r.x());
+                    ps.setInt(3, r.y());
+                    ps.setInt(4, r.z());
+                    ps.setString(5, r.actorUuid());
+                    ps.setString(6, r.actorName());
+                    ps.setString(7, r.action());
+                    ps.setString(8, r.oldType());
+                    ps.setString(9, r.oldData());
+                    ps.setString(10, r.newType());
+                    ps.setString(11, r.newData());
+                    ps.setString(12, r.detail());
+                    ps.setInt(13, r.rolledBack() ? 1 : 0);
+                    ps.setLong(14, r.createdAt());
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+                conn.commit();
+            } catch (SQLException e) {
+                try { conn.rollback(); } catch (SQLException ignored) { }
+                throw e;
+            } finally {
+                conn.setAutoCommit(prevAuto);
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to insert block audit batch", e);
+        }
+    }
+
+    public List<BlockAuditRecord> queryBlockAuditAt(String worldName, int x, int y, int z, int limit) {
+        List<BlockAuditRecord> out = new ArrayList<>();
+        if (!available || worldName == null) return out;
+        String sql = "SELECT id, world_name, x, y, z, actor_uuid, actor_name, action, old_type, old_data, new_type, new_data, detail, rolled_back, created_at "
+                + "FROM badapple_block_audit WHERE world_name = ? AND x = ? AND y = ? AND z = ? ORDER BY created_at DESC, id DESC LIMIT ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, worldName);
+            ps.setInt(2, x);
+            ps.setInt(3, y);
+            ps.setInt(4, z);
+            ps.setInt(5, Math.max(1, Math.min(50, limit)));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) out.add(readBlockAudit(rs));
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to query block audit at " + x + "," + y + "," + z, e);
+        }
+        return out;
+    }
+
+    public List<BlockAuditRecord> queryRecentBlockAudit(String actorFilter, int limit) {
+        List<BlockAuditRecord> out = new ArrayList<>();
+        if (!available) return out;
+        boolean filterActor = actorFilter != null && !actorFilter.isBlank() && !"*".equals(actorFilter.trim());
+        String sql = "SELECT id, world_name, x, y, z, actor_uuid, actor_name, action, old_type, old_data, new_type, new_data, detail, rolled_back, created_at "
+                + "FROM badapple_block_audit "
+                + (filterActor ? "WHERE LOWER(actor_name) = LOWER(?) " : "")
+                + "ORDER BY created_at DESC, id DESC LIMIT ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            int idx = 1;
+            if (filterActor) ps.setString(idx++, actorFilter.trim());
+            ps.setInt(idx, Math.max(1, Math.min(200, limit)));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) out.add(readBlockAudit(rs));
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to query recent block audit", e);
+        }
+        return out;
+    }
+
+    public List<BlockAuditRecord> queryAuditForRollback(String worldName, int cx, int cy, int cz, int radius,
+                                                        String actorFilter, long sinceMs, boolean restoreMode) {
+        List<BlockAuditRecord> out = new ArrayList<>();
+        if (!available || worldName == null) return out;
+        boolean filterActor = actorFilter != null && !actorFilter.isBlank() && !"*".equals(actorFilter.trim());
+        String sql = "SELECT id, world_name, x, y, z, actor_uuid, actor_name, action, old_type, old_data, new_type, new_data, detail, rolled_back, created_at "
+                + "FROM badapple_block_audit WHERE world_name = ? "
+                + "AND x BETWEEN ? AND ? AND y BETWEEN ? AND ? AND z BETWEEN ? AND ? "
+                + "AND created_at >= ? AND rolled_back = ? "
+                + "AND action IN ('BREAK', 'PLACE', 'BUCKET', 'EXPLODE') "
+                + (filterActor ? "AND LOWER(actor_name) = LOWER(?) " : "")
+                + (restoreMode ? "ORDER BY created_at ASC, id ASC LIMIT 25000" : "ORDER BY created_at DESC, id DESC LIMIT 25000");
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            int idx = 1;
+            ps.setString(idx++, worldName);
+            ps.setInt(idx++, cx - radius);
+            ps.setInt(idx++, cx + radius);
+            ps.setInt(idx++, cy - radius);
+            ps.setInt(idx++, cy + radius);
+            ps.setInt(idx++, cz - radius);
+            ps.setInt(idx++, cz + radius);
+            ps.setLong(idx++, sinceMs);
+            ps.setInt(idx++, restoreMode ? 1 : 0);
+            if (filterActor) ps.setString(idx, actorFilter.trim());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) out.add(readBlockAudit(rs));
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to query block audit for rollback", e);
+        }
+        return out;
+    }
+
+    public void markAuditRolledBack(List<Long> ids, boolean rolledBack) {
+        if (!available || ids == null || ids.isEmpty()) return;
+        String sql = "UPDATE badapple_block_audit SET rolled_back = ? WHERE id = ?";
+        try (Connection conn = dataSource.getConnection()) {
+            boolean prevAuto = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                int flag = rolledBack ? 1 : 0;
+                for (Long id : ids) {
+                    ps.setInt(1, flag);
+                    ps.setLong(2, id);
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+                conn.commit();
+            } catch (SQLException e) {
+                try { conn.rollback(); } catch (SQLException ignored) { }
+                throw e;
+            } finally {
+                conn.setAutoCommit(prevAuto);
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to update rolled_back flags", e);
+        }
+    }
+
+    private BlockAuditRecord readBlockAudit(ResultSet rs) throws SQLException {
+        return new BlockAuditRecord(
+                rs.getLong("id"),
+                rs.getString("world_name"),
+                rs.getInt("x"),
+                rs.getInt("y"),
+                rs.getInt("z"),
+                rs.getString("actor_uuid"),
+                rs.getString("actor_name"),
+                rs.getString("action"),
+                rs.getString("old_type"),
+                rs.getString("old_data"),
+                rs.getString("new_type"),
+                rs.getString("new_data"),
+                rs.getString("detail"),
+                rs.getInt("rolled_back") == 1,
+                rs.getLong("created_at"));
+    }
+
+    public List<GuildRecord> getTopGuilds(int limit) {
+        List<GuildRecord> out = new ArrayList<>();
+        if (!available) return out;
+        String sql = "SELECT id, name, tag, leader_uuid, motd, coins, tag_color, created_at FROM badapple_guilds ORDER BY coins DESC LIMIT ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, Math.max(1, Math.min(50, limit)));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    out.add(new GuildRecord(
+                            rs.getString("id"), rs.getString("name"), rs.getString("tag"),
+                            rs.getString("leader_uuid"), rs.getString("motd"),
+                            rs.getInt("coins"), rs.getString("tag_color"), rs.getLong("created_at")));
+                }
+            }
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed to load top guilds", e);
+        }
+        return out;
     }
 
     private List<String> fromJsonList(String json) {
