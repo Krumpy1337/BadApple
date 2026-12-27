@@ -14,6 +14,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import java.io.File;
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -235,7 +236,70 @@ public final class NodeyardWebhookClient {
             String targetProxyInstanceId,
             String velocityAlias,
             boolean deployNewVelocityProxy,
-            String newProxyName
+            String newProxyName,
+            boolean syncClusterPlugins
+    ) {
+        public DeployRequest(
+                String name,
+                String profile,
+                String software,
+                String version,
+                int vcpus,
+                int ramMb,
+                int diskGb,
+                boolean autoConnectVelocity,
+                String targetProxyInstanceId,
+                String velocityAlias,
+                boolean deployNewVelocityProxy,
+                String newProxyName
+        ) {
+            this(name, profile, software, version, vcpus, ramMb, diskGb, autoConnectVelocity,
+                    targetProxyInstanceId, velocityAlias, deployNewVelocityProxy, newProxyName, true);
+        }
+    }
+
+    public record RemotePluginEntry(
+            String file,
+            boolean enabled,
+            long size,
+            boolean managed,
+            String projectId,
+            String slug,
+            String title,
+            String version
+    ) {}
+
+    public record RemotePluginListResponse(
+            boolean ok,
+            String error,
+            String serverName,
+            String software,
+            String version,
+            List<RemotePluginEntry> plugins
+    ) {}
+
+    public record RemoteModrinthProject(
+            String id,
+            String slug,
+            String title,
+            String description,
+            String author,
+            long downloads
+    ) {}
+
+    public record RemotePluginSearchResponse(
+            boolean ok,
+            String error,
+            int total,
+            boolean relaxedVersion,
+            List<RemoteModrinthProject> projects
+    ) {}
+
+    public record RemotePluginActionResponse(
+            boolean ok,
+            String message,
+            List<String> files,
+            boolean restarted
     ) {}
 
     public record DeployResponse(
@@ -503,6 +567,7 @@ public final class NodeyardWebhookClient {
         body.put("velocityAlias", request.velocityAlias() == null ? "" : request.velocityAlias());
         body.put("deployNewVelocityProxy", request.deployNewVelocityProxy());
         body.put("newProxyName", request.newProxyName() == null ? "" : request.newProxyName());
+        body.put("syncClusterPlugins", request.syncClusterPlugins());
         return postWebhookAsync("/deploy", GSON.toJson(body));
     }
 
@@ -579,6 +644,100 @@ public final class NodeyardWebhookClient {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("instanceId", instanceId == null ? "" : instanceId);
         return postWebhookAsync("/delete", GSON.toJson(body));
+    }
+
+    public CompletableFuture<RemotePluginListResponse> listRemotePluginsAsync(String instanceId) {
+        if (!isLinked()) {
+            return CompletableFuture.completedFuture(
+                    new RemotePluginListResponse(false, "Nodeyard webhook is not linked.", "", "", "", Collections.emptyList()));
+        }
+        String enc = URLEncoder.encode(instanceId == null ? "" : instanceId, StandardCharsets.UTF_8);
+        return getWebhookRawAsync("/plugins?instanceId=" + enc)
+                .thenApply(res -> parseRemotePluginList(res.statusCode(), res.body()))
+                .exceptionally(ex -> new RemotePluginListResponse(false, errorMsg(ex), "", "", "", Collections.emptyList()));
+    }
+
+    public CompletableFuture<RemotePluginSearchResponse> searchRemotePluginsAsync(String instanceId, String query, int offset) {
+        if (!isLinked()) {
+            return CompletableFuture.completedFuture(
+                    new RemotePluginSearchResponse(false, "Nodeyard webhook is not linked.", 0, false, Collections.emptyList()));
+        }
+        String encId = URLEncoder.encode(instanceId == null ? "" : instanceId, StandardCharsets.UTF_8);
+        String encQ = URLEncoder.encode(query == null ? "" : query, StandardCharsets.UTF_8);
+        return getWebhookRawAsync("/plugins/search?instanceId=" + encId + "&query=" + encQ + "&offset=" + Math.max(0, offset))
+                .thenApply(res -> parseRemotePluginSearch(res.statusCode(), res.body()))
+                .exceptionally(ex -> new RemotePluginSearchResponse(false, errorMsg(ex), 0, false, Collections.emptyList()));
+    }
+
+    public CompletableFuture<RemotePluginActionResponse> installRemotePluginAsync(String instanceId, String projectId, boolean restart) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("instanceId", instanceId == null ? "" : instanceId);
+        body.put("projectId", projectId == null ? "" : projectId);
+        body.put("restart", restart);
+        return postPluginActionAsync("/plugins/install", body);
+    }
+
+    public CompletableFuture<RemotePluginActionResponse> toggleRemotePluginAsync(String instanceId, String file, boolean enabled) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("instanceId", instanceId == null ? "" : instanceId);
+        body.put("file", file == null ? "" : file);
+        body.put("enabled", enabled);
+        return postPluginActionAsync("/plugins/toggle", body);
+    }
+
+    public CompletableFuture<RemotePluginActionResponse> deleteRemotePluginAsync(String instanceId, String file) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("instanceId", instanceId == null ? "" : instanceId);
+        body.put("file", file == null ? "" : file);
+        return postPluginActionAsync("/plugins/delete", body);
+    }
+
+    public CompletableFuture<RemotePluginActionResponse> syncRemotePluginsAsync(String instanceId, String sourceInstanceId, boolean restart) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("instanceId", instanceId == null ? "" : instanceId);
+        if (sourceInstanceId != null && !sourceInstanceId.isBlank()) body.put("sourceInstanceId", sourceInstanceId);
+        body.put("restart", restart);
+        return postPluginActionAsync("/plugins/sync", body);
+    }
+
+    public CompletableFuture<RemotePluginActionResponse> restartRemoteServiceAsync(String instanceId) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("instanceId", instanceId == null ? "" : instanceId);
+        return postPluginActionAsync("/plugins/restart-service", body);
+    }
+
+    private CompletableFuture<HttpResponse<String>> getWebhookRawAsync(String subPath) {
+        HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(getWebhookUrl() + subPath))
+                .timeout(REQUEST_TIMEOUT)
+                .header("Accept", "application/json")
+                .header("Authorization", "Bearer " + this.token)
+                .GET()
+                .build();
+        return httpClient.sendAsync(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
+    private CompletableFuture<RemotePluginActionResponse> postPluginActionAsync(String subPath, Map<String, Object> body) {
+        if (!isLinked()) {
+            return CompletableFuture.completedFuture(
+                    new RemotePluginActionResponse(false, "Nodeyard webhook is not linked.", Collections.emptyList(), false));
+        }
+        HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(getWebhookUrl() + subPath))
+                .timeout(Duration.ofSeconds(60))
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + this.token)
+                .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(body), StandardCharsets.UTF_8))
+                .build();
+        return httpClient.sendAsync(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+                .thenApply(res -> parseRemotePluginAction(res.statusCode(), res.body()))
+                .exceptionally(ex -> new RemotePluginActionResponse(false, errorMsg(ex), Collections.emptyList(), false));
+    }
+
+    private static String errorMsg(Throwable ex) {
+        String msg = ex.getCause() != null ? ex.getCause().getMessage() : ex.getMessage();
+        return msg == null || msg.isBlank() ? "Webhook request failed." : msg;
     }
 
     private CompletableFuture<DeployResponse> postWebhookAsync(String subPath, String jsonBody) {
@@ -687,6 +846,104 @@ public final class NodeyardWebhookClient {
         }
     }
 
+    public static RemotePluginListResponse parseRemotePluginList(int httpStatus, String json) {
+        boolean httpOk = httpStatus >= 200 && httpStatus < 300;
+        if (json == null || json.isBlank()) {
+            return new RemotePluginListResponse(httpOk, httpOk ? "" : "HTTP " + httpStatus, "", "", "", Collections.emptyList());
+        }
+        try {
+            JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
+            boolean ok = httpOk && (!obj.has("ok") || obj.get("ok").getAsBoolean());
+            String error = ok ? "" : getStr(obj, "error", "HTTP " + httpStatus);
+            List<RemotePluginEntry> plugins = new ArrayList<>();
+            if (obj.has("plugins") && obj.get("plugins").isJsonArray()) {
+                for (JsonElement el : obj.getAsJsonArray("plugins")) {
+                    if (!el.isJsonObject()) continue;
+                    JsonObject p = el.getAsJsonObject();
+                    JsonObject proj = p.has("project") && p.get("project").isJsonObject()
+                            ? p.getAsJsonObject("project") : null;
+                    plugins.add(new RemotePluginEntry(
+                            getStr(p, "file", ""),
+                            getBool(p, "enabled", true),
+                            getLong(p, "size", 0L),
+                            getBool(p, "managed", false),
+                            proj != null ? getStr(proj, "id", "") : "",
+                            proj != null ? getStr(proj, "slug", "") : "",
+                            proj != null ? getStr(proj, "title", "") : "",
+                            proj != null ? getStr(proj, "version", "") : ""
+                    ));
+                }
+            }
+            return new RemotePluginListResponse(
+                    ok, error,
+                    getStr(obj, "serverName", ""),
+                    getStr(obj, "software", ""),
+                    getStr(obj, "version", ""),
+                    Collections.unmodifiableList(plugins)
+            );
+        } catch (Exception e) {
+            return new RemotePluginListResponse(false, "Invalid JSON: " + e.getMessage(), "", "", "", Collections.emptyList());
+        }
+    }
+
+    public static RemotePluginSearchResponse parseRemotePluginSearch(int httpStatus, String json) {
+        boolean httpOk = httpStatus >= 200 && httpStatus < 300;
+        if (json == null || json.isBlank()) {
+            return new RemotePluginSearchResponse(httpOk, httpOk ? "" : "HTTP " + httpStatus, 0, false, Collections.emptyList());
+        }
+        try {
+            JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
+            boolean ok = httpOk && (!obj.has("ok") || obj.get("ok").getAsBoolean());
+            String error = ok ? "" : getStr(obj, "error", "HTTP " + httpStatus);
+            List<RemoteModrinthProject> projects = new ArrayList<>();
+            if (obj.has("projects") && obj.get("projects").isJsonArray()) {
+                for (JsonElement el : obj.getAsJsonArray("projects")) {
+                    if (!el.isJsonObject()) continue;
+                    JsonObject p = el.getAsJsonObject();
+                    projects.add(new RemoteModrinthProject(
+                            getStr(p, "id", ""),
+                            getStr(p, "slug", ""),
+                            getStr(p, "title", ""),
+                            getStr(p, "description", ""),
+                            getStr(p, "author", ""),
+                            getLong(p, "downloads", 0L)
+                    ));
+                }
+            }
+            return new RemotePluginSearchResponse(
+                    ok, error,
+                    getInt(obj, "total", projects.size()),
+                    getBool(obj, "relaxedVersion", false),
+                    Collections.unmodifiableList(projects)
+            );
+        } catch (Exception e) {
+            return new RemotePluginSearchResponse(false, "Invalid JSON: " + e.getMessage(), 0, false, Collections.emptyList());
+        }
+    }
+
+    public static RemotePluginActionResponse parseRemotePluginAction(int httpStatus, String json) {
+        boolean httpOk = httpStatus >= 200 && httpStatus < 300;
+        if (json == null || json.isBlank()) {
+            return new RemotePluginActionResponse(httpOk, httpOk ? "Done." : "HTTP " + httpStatus, Collections.emptyList(), false);
+        }
+        try {
+            JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
+            boolean ok = httpOk && (!obj.has("ok") || obj.get("ok").getAsBoolean());
+            String msg = getStr(obj, "message", "");
+            if (msg.isEmpty()) msg = getStr(obj, "error", ok ? "Done." : "HTTP " + httpStatus);
+            List<String> files = new ArrayList<>();
+            if (obj.has("files") && obj.get("files").isJsonArray()) {
+                for (JsonElement el : obj.getAsJsonArray("files")) {
+                    if (el.isJsonPrimitive()) files.add(el.getAsString());
+                }
+            }
+            return new RemotePluginActionResponse(
+                    ok, msg, Collections.unmodifiableList(files), getBool(obj, "restarted", false));
+        } catch (Exception e) {
+            return new RemotePluginActionResponse(false, "Invalid JSON: " + e.getMessage(), Collections.emptyList(), false);
+        }
+    }
+
     private static String extractErrorMessage(String body, String fallback) {
         if (body == null || body.isBlank()) return fallback;
         try {
@@ -712,6 +969,24 @@ public final class NodeyardWebhookClient {
         if (!obj.has(key) || obj.get(key).isJsonNull()) return fallback;
         try {
             return obj.get(key).getAsInt();
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private static long getLong(JsonObject obj, String key, long fallback) {
+        if (!obj.has(key) || obj.get(key).isJsonNull()) return fallback;
+        try {
+            return obj.get(key).getAsLong();
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private static boolean getBool(JsonObject obj, String key, boolean fallback) {
+        if (!obj.has(key) || obj.get(key).isJsonNull()) return fallback;
+        try {
+            return obj.get(key).getAsBoolean();
         } catch (Exception e) {
             return fallback;
         }

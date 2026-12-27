@@ -5,6 +5,9 @@ import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.DeployRequ
 import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.DeployResponse;
 import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.FleetSnapshot;
 import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.QuotaSummary;
+import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.RemotePluginActionResponse;
+import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.RemotePluginListResponse;
+import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.RemotePluginSearchResponse;
 import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.ResourceTier;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
@@ -198,8 +201,70 @@ class SetupAndNodeyardTest {
             assertEquals("minigame-1", dep.velocityAlias());
             assertTrue(seenDeployBody.get().contains("\"profile\":\"minigame\""));
             assertTrue(seenDeployBody.get().contains("\"autoConnectVelocity\":true"));
+            assertTrue(seenDeployBody.get().contains("\"syncClusterPlugins\":true"));
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void parsesRemotePluginListSearchAndActionResponses() {
+        RemotePluginListResponse list = NodeyardWebhookClient.parseRemotePluginList(200, """
+                {
+                  "ok": true,
+                  "serverName": "minigame-1",
+                  "software": "paper",
+                  "version": "26.4.1",
+                  "plugins": [
+                    {
+                      "file": "BadApple-2.7.0.jar",
+                      "enabled": true,
+                      "size": 2048000,
+                      "managed": false,
+                      "project": { "id": "WBjuXEVa", "slug": "badapple-krumpy1337", "title": "BadApple", "version": "2.7.0" }
+                    },
+                    {
+                      "file": "ViaVersion.jar.disabled",
+                      "enabled": false,
+                      "size": 512000,
+                      "managed": false,
+                      "project": null
+                    }
+                  ]
+                }
+                """);
+        assertTrue(list.ok());
+        assertEquals("minigame-1", list.serverName());
+        assertEquals(2, list.plugins().size());
+        assertEquals("BadApple", list.plugins().get(0).title());
+        assertFalse(list.plugins().get(1).enabled());
+
+        RemotePluginSearchResponse search = NodeyardWebhookClient.parseRemotePluginSearch(200, """
+                {
+                  "ok": true,
+                  "total": 1,
+                  "relaxedVersion": true,
+                  "projects": [
+                    { "id": "P1OZGk5p", "slug": "viaversion", "title": "ViaVersion", "description": "Multi-version", "author": "Myles", "downloads": 9001 }
+                  ]
+                }
+                """);
+        assertTrue(search.ok());
+        assertTrue(search.relaxedVersion());
+        assertEquals("P1OZGk5p", search.projects().get(0).id());
+        assertEquals(9001L, search.projects().get(0).downloads());
+
+        RemotePluginActionResponse action = NodeyardWebhookClient.parseRemotePluginAction(200, """
+                {
+                  "ok": true,
+                  "message": "Synced 2 plugin(s) and restarted.",
+                  "files": ["BadApple-2.7.0.jar", "ViaVersion.jar"],
+                  "restarted": true
+                }
+                """);
+        assertTrue(action.ok());
+        assertTrue(action.restarted());
+        assertEquals(2, action.files().size());
+        assertEquals("ViaVersion.jar", action.files().get(1));
     }
 }

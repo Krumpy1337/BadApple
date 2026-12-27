@@ -10,6 +10,10 @@ import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient;
 import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.DeployRequest;
 import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.FleetSnapshot;
 import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.QuotaSummary;
+import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.RemoteModrinthProject;
+import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.RemotePluginEntry;
+import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.RemotePluginListResponse;
+import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.RemotePluginSearchResponse;
 import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.RemoteServerEntry;
 import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.ResourceTier;
 import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient.ServerProfile;
@@ -81,11 +85,16 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
     private final PlayerJoinListener playerJoinListener;
     private final NamespacedKey targetServerKey;
     private final NamespacedKey instanceIdKey;
+    private final NamespacedKey pluginFileKey;
+    private final NamespacedKey projectIdKey;
 
     private final Map<UUID, WizardDraft> wizardDrafts = new ConcurrentHashMap<>();
     private final Map<UUID, DeployDraft> deployDrafts = new ConcurrentHashMap<>();
     private final Map<UUID, ChatPrompt> chatPrompts = new ConcurrentHashMap<>();
     private final Map<UUID, String> promptInstanceTarget = new ConcurrentHashMap<>();
+    private final Map<UUID, RemotePluginListResponse> cachedRemotePlugins = new ConcurrentHashMap<>();
+    private final Map<UUID, RemotePluginSearchResponse> cachedRemoteSearch = new ConcurrentHashMap<>();
+    private final Map<UUID, String> cachedSearchQuery = new ConcurrentHashMap<>();
     private final Set<UUID> deployInFlight = ConcurrentHashMap.newKeySet();
     private final AtomicInteger deployCounter = new AtomicInteger(1);
 
@@ -98,6 +107,8 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
         this.playerJoinListener = playerJoinListener;
         this.targetServerKey = new NamespacedKey(plugin, "setup_target_server");
         this.instanceIdKey = new NamespacedKey(plugin, "setup_instance_id");
+        this.pluginFileKey = new NamespacedKey(plugin, "setup_plugin_file");
+        this.projectIdKey = new NamespacedKey(plugin, "setup_project_id");
     }
 
     public boolean hasPendingInput(Player player) {
@@ -677,6 +688,19 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
         inv.setItem(29, GuiItemFactory.createItem(Material.NAME_TAG, "§eServer Name: §f" + draft.name,
                 List.of("§7Used as VM hostname & Velocity alias.", "§eClick to type name in chat.")));
 
+        // Slot 30: Cluster Plugin Sync
+        if (draft.profile != ServerProfile.VELOCITY) {
+            List<String> syncLore = List.of(
+                    "§7Auto-Sync: " + (draft.syncClusterPlugins ? "§aON" : "§cOFF"),
+                    "§7Copies enabled plugins (BadApple,",
+                    "§7ViaVersion, ViaBackwards, etc.)",
+                    "§7from your cluster before first boot.",
+                    "§eClick to toggle.");
+            inv.setItem(30, draft.syncClusterPlugins
+                    ? GuiItemFactory.createGlowingItem(Material.ENDER_CHEST, "§dCluster Plugin Sync: §aON", syncLore)
+                    : GuiItemFactory.createItem(Material.CHEST, "§dCluster Plugin Sync: §cOFF", syncLore));
+        }
+
         // Slot 31: Auto-Connect Velocity
         if (draft.profile == ServerProfile.VELOCITY) {
             inv.setItem(31, GuiItemFactory.createItem(Material.RECOVERY_COMPASS, "§bVelocity Gateway",
@@ -736,7 +760,12 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
             case "HUB" -> handleHubClick(player, slot, event.getCurrentItem(), event.getClick().isRightClick());
             case "WIZARD" -> handleWizardClick(player, slot, event.getClick().isRightClick());
             case "DEPLOY" -> handleDeployClick(player, slot, event.getClick().isRightClick());
-            case "SERVER_DETAIL" -> handleServerDetailClick(player, slot, holder.targetId);
+            case "SERVER_DETAIL" -> handleServerDetailClick(player, slot, holder.targetId,
+                    event.getClick().isRightClick(), event.getClick().isShiftClick());
+            case "SERVER_PLUGINS" -> handleRemotePluginsClick(player, slot, holder.targetId, event.getCurrentItem(),
+                    event.getClick().isRightClick(), event.getClick().isShiftClick());
+            case "SERVER_PLUGIN_SEARCH" -> handleRemotePluginSearchClick(player, slot, holder.targetId,
+                    event.getCurrentItem(), event.getClick().isRightClick());
             case "CONFIRM_DELETE" -> handleConfirmDeleteClick(player, slot, holder.targetId);
             default -> { }
         }
@@ -779,13 +808,204 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
             inv.setItem(16, GuiItemFactory.createItem(Material.COMPASS, "§bSync to Network /compass",
                     Collections.singletonList("§eBroadcast this server shortcut to all lobbies.")));
         }
+        inv.setItem(20, GuiItemFactory.createGlowingItem(Material.BOOKSHELF, "§dManage & Install Plugins",
+                List.of("§7View installed plugins, install from",
+                        "§7Modrinth or 1-click presets, toggle,",
+                        "§7delete, or sync cluster plugins.",
+                        "§eClick to open Plugin Manager.")));
+        FleetSnapshot snap = nodeyardClient.getCachedSnapshot();
+        if (!srv.instanceId().equals(snap.currentInstanceId())) {
+            inv.setItem(21, GuiItemFactory.createItem(Material.ENDER_CHEST, "§bSync Cluster Plugins Here",
+                    List.of("§7Copies enabled plugins (BadApple,",
+                            "§7ViaVersion, ViaBackwards, etc.)",
+                            "§7from this cluster peer to §f" + srv.name() + "§7.",
+                            "§eLeft-click: Sync JARs",
+                            "§6Right-click: Sync + Restart Service")));
+        }
         inv.setItem(22, GuiItemFactory.createItem(Material.TNT, "§4Decommission / Delete Server",
                 List.of("§cPermanently deletes this Nodeyard VM", "§cand frees your license quota.")));
+        inv.setItem(24, GuiItemFactory.createItem(Material.REPEATER, "§6Restart Minecraft Service",
+                List.of("§7Fast systemd restart (~4s) to load",
+                        "§7newly installed or synced plugins.")));
 
         inv.setItem(30, GuiItemFactory.createBackButton("§7Return to Server Fleet."));
         inv.setItem(31, GuiItemFactory.createCloseButton());
         GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
         player.openInventory(inv);
+    }
+
+    private void openRemotePluginsMenu(Player player, RemoteServerEntry srv) {
+        if (srv == null) {
+            openMainHub(player);
+            return;
+        }
+        RemotePluginListResponse cached = cachedRemotePlugins.get(player.getUniqueId());
+        renderRemotePluginsMenu(player, srv, cached, true);
+        nodeyardClient.listRemotePluginsAsync(srv.instanceId()).thenAccept(res ->
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (!player.isOnline()) return;
+                    if (res.ok()) cachedRemotePlugins.put(player.getUniqueId(), res);
+                    if (player.getOpenInventory().getTopInventory().getHolder() instanceof SetupHolder h
+                            && "SERVER_PLUGINS".equals(h.view) && srv.instanceId().equals(h.targetId)) {
+                        renderRemotePluginsMenu(player, srv, res, false);
+                    }
+                }));
+    }
+
+    private void renderRemotePluginsMenu(Player player, RemoteServerEntry srv,
+                                         RemotePluginListResponse res, boolean loading) {
+        Inventory inv = Bukkit.createInventory(new SetupHolder("SERVER_PLUGINS", srv.instanceId()),
+                54, "§8Plugins: " + srv.name());
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        inv.setItem(1, GuiItemFactory.createGlowingItem(Material.COMPASS, "§bSearch Modrinth Plugins",
+                List.of("§7Search & install plugins onto §f" + srv.name(),
+                        "§eLeft-click: Type search query in chat",
+                        "§bRight-click: Browse popular plugins")));
+        inv.setItem(2, GuiItemFactory.createItem(Material.ENDER_CHEST, "§dSync From Cluster Peer",
+                List.of("§7Copies enabled plugins (incl. snapshot",
+                        "§7ViaVersion/ViaBackwards/BadApple) from",
+                        "§7your cluster onto §f" + srv.name() + "§7.",
+                        "§eLeft-click: Sync JARs",
+                        "§6Right-click: Sync + Restart Service")));
+        inv.setItem(3, GuiItemFactory.createItem(Material.CLOCK, "§aQuick-Install: ViaVersion",
+                List.of(srv.isVelocity()
+                                ? "§7Installs ViaVersion on this proxy."
+                                : "§7Installs ViaVersion + ViaBackwards",
+                        "§7for multi-version client support.",
+                        "§eClick to install from Modrinth.")));
+        inv.setItem(4, GuiItemFactory.createItem(iconForServer(srv.software(), srv.profile()),
+                "§b" + srv.name() + " §7(" + srv.software() + " " + srv.version() + ")",
+                loading
+                        ? List.of("§eLoading installed plugins...")
+                        : (res != null && res.ok()
+                        ? List.of("§7Installed JARs: §a" + res.plugins().size(), "§7Click a plugin to toggle, Shift+Right to delete.")
+                        : List.of("§c" + (res != null ? res.error() : "Could not load plugins.")))));
+        if (!srv.isVelocity()) {
+            inv.setItem(5, GuiItemFactory.createGlowingItem(Material.APPLE, "§cQuick-Install: BadApple Latest",
+                    List.of("§7Installs/updates latest BadApple JAR",
+                            "§7from GitHub Release onto §f" + srv.name() + "§7.",
+                            "§eClick to install.")));
+        }
+        inv.setItem(6, GuiItemFactory.createItem(Material.PRISMARINE_SHARD, "§3Quick-Install: Geyser + Floodgate",
+                List.of("§7Allows Bedrock Edition players to join.", "§eClick to install from Modrinth.")));
+        inv.setItem(7, GuiItemFactory.createItem(Material.REPEATER, "§6Restart Minecraft Service",
+                List.of("§7Applies installed, toggled, or synced", "§7plugins on §f" + srv.name() + "§7.")));
+        inv.setItem(8, GuiItemFactory.createItem(Material.SUNFLOWER, "§eRefresh Plugin List",
+                Collections.singletonList("§7Re-scan plugins folder on " + srv.name())));
+
+        if (res != null && res.ok()) {
+            int idx = 0;
+            for (RemotePluginEntry entry : res.plugins()) {
+                if (idx >= FLEET_SLOTS.length) break;
+                Material mat = !entry.enabled() ? Material.GRAY_DYE
+                        : entry.managed() ? Material.SHIELD
+                        : (entry.file().toLowerCase(Locale.ROOT).startsWith("badapple") ? Material.APPLE : Material.EMERALD);
+                String title = (entry.title().isBlank() ? entry.file() : entry.title())
+                        + (entry.enabled() ? "" : " §c(Disabled)");
+                List<String> lore = new ArrayList<>();
+                lore.add("§7File: §f" + entry.file());
+                if (!entry.version().isBlank()) lore.add("§7Version: §b" + entry.version());
+                lore.add("§7Size: §f" + formatBytes(entry.size()));
+                if (entry.managed()) {
+                    lore.add("§6Managed by Nodeyard Velocity link.");
+                } else {
+                    lore.add(entry.enabled() ? "§eLeft-Click: Disable plugin" : "§aLeft-Click: Enable plugin");
+                    lore.add("§cShift + Right-Click: Delete JAR");
+                }
+                ItemStack item = GuiItemFactory.createItem(mat, (entry.enabled() ? "§a" : "§7") + title, lore);
+                ItemMeta meta = item.getItemMeta();
+                if (meta != null) {
+                    meta.getPersistentDataContainer().set(pluginFileKey, PersistentDataType.STRING, entry.file());
+                    item.setItemMeta(meta);
+                }
+                inv.setItem(FLEET_SLOTS[idx++], item);
+            }
+        }
+
+        inv.setItem(48, GuiItemFactory.createBackButton("§7Return to Manage: " + srv.name()));
+        inv.setItem(49, GuiItemFactory.createCloseButton());
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
+    }
+
+    private void openRemotePluginSearch(Player player, RemoteServerEntry srv, String query) {
+        if (srv == null) {
+            openMainHub(player);
+            return;
+        }
+        String cleanQuery = query == null ? "" : query.trim();
+        cachedSearchQuery.put(player.getUniqueId(), cleanQuery);
+        renderRemotePluginSearch(player, srv, cleanQuery, null, true);
+        nodeyardClient.searchRemotePluginsAsync(srv.instanceId(), cleanQuery, 0).thenAccept(res ->
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (!player.isOnline()) return;
+                    if (res.ok()) cachedRemoteSearch.put(player.getUniqueId(), res);
+                    if (player.getOpenInventory().getTopInventory().getHolder() instanceof SetupHolder h
+                            && "SERVER_PLUGIN_SEARCH".equals(h.view) && srv.instanceId().equals(h.targetId)) {
+                        renderRemotePluginSearch(player, srv, cleanQuery, res, false);
+                    }
+                }));
+    }
+
+    private void renderRemotePluginSearch(Player player, RemoteServerEntry srv, String query,
+                                          RemotePluginSearchResponse res, boolean loading) {
+        Inventory inv = Bukkit.createInventory(new SetupHolder("SERVER_PLUGIN_SEARCH", srv.instanceId()),
+                54, "§8Modrinth: " + srv.name());
+        GuiItemFactory.fillBorder(inv, Material.GRAY_STAINED_GLASS_PANE);
+
+        inv.setItem(2, GuiItemFactory.createGlowingItem(Material.COMPASS, "§bNew Search",
+                Collections.singletonList("§eClick to enter a Modrinth plugin query in chat.")));
+        List<String> infoLore = new ArrayList<>();
+        infoLore.add("§7Query: §f" + (query.isBlank() ? "(Popular)" : query));
+        infoLore.add("§7Target: §b" + srv.software() + " " + srv.version());
+        if (loading) {
+            infoLore.add("§eSearching Modrinth...");
+        } else if (res != null && res.ok()) {
+            infoLore.add("§7Results: §a" + res.projects().size() + " §8(" + res.total() + " total)");
+            if (res.relaxedVersion()) {
+                infoLore.add("§eUsing loader-compatible releases for " + srv.version());
+            }
+        } else {
+            infoLore.add("§c" + (res != null ? res.error() : "Search failed."));
+        }
+        inv.setItem(4, GuiItemFactory.createItem(Material.BOOK, "§6Modrinth Search Results", infoLore));
+        inv.setItem(6, GuiItemFactory.createItem(Material.ENDER_CHEST, "§dSync Cluster JARs Instead",
+                List.of("§7For snapshot JARs not on Modrinth,", "§7click to sync from your cluster.")));
+
+        if (res != null && res.ok()) {
+            int idx = 0;
+            for (RemoteModrinthProject proj : res.projects()) {
+                if (idx >= FLEET_SLOTS.length) break;
+                List<String> lore = new ArrayList<>();
+                if (!proj.description().isBlank()) {
+                    String desc = proj.description().length() > 75
+                            ? proj.description().substring(0, 72) + "..." : proj.description();
+                    lore.add("§7" + desc);
+                }
+                lore.add("§7Author: §f" + proj.author() + " §8• §7Downloads: §e" + proj.downloads());
+                lore.add("§aLeft-Click: Install Plugin");
+                lore.add("§6Right-Click: Install + Restart Service");
+                ItemStack item = GuiItemFactory.createItem(Material.ENCHANTED_BOOK, "§b" + proj.title(), lore);
+                ItemMeta meta = item.getItemMeta();
+                if (meta != null) {
+                    meta.getPersistentDataContainer().set(projectIdKey, PersistentDataType.STRING, proj.id());
+                    item.setItemMeta(meta);
+                }
+                inv.setItem(FLEET_SLOTS[idx++], item);
+            }
+        }
+
+        inv.setItem(48, GuiItemFactory.createBackButton("§7Return to Plugins: " + srv.name()));
+        inv.setItem(49, GuiItemFactory.createCloseButton());
+        GuiItemFactory.fillWithGlass(inv, Material.BLACK_STAINED_GLASS_PANE);
+        player.openInventory(inv);
+    }
+
+    private static String formatBytes(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return (bytes / 1024) + " KiB";
+        return String.format(Locale.US, "%.1f MiB", bytes / (1024.0 * 1024.0));
     }
 
     private void openConfirmDelete(Player player, RemoteServerEntry srv) {
@@ -852,7 +1072,8 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
         }
     }
 
-    private void handleServerDetailClick(Player player, int slot, String instanceId) {
+    private void handleServerDetailClick(Player player, int slot, String instanceId,
+                                         boolean rightClick, boolean shiftClick) {
         RemoteServerEntry srv = nodeyardClient.getCachedSnapshot().servers().stream()
                 .filter(s -> instanceId.equals(s.instanceId())).findFirst().orElse(null);
         if (slot == 30) { openMainHub(player); return; }
@@ -897,9 +1118,166 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
                     player.sendMessage("§a✔ Synced §f" + alias + " §ato network /compass!");
                 }
             }
+            case 20 -> openRemotePluginsMenu(player, srv);
+            case 21 -> {
+                boolean restart = rightClick || shiftClick;
+                player.closeInventory();
+                player.sendMessage("§eSyncing cluster plugins onto §b" + srv.name()
+                        + (restart ? " §e(+ restart)..." : "§e..."));
+                nodeyardClient.syncRemotePluginsAsync(srv.instanceId(), "", restart).thenAccept(res ->
+                        Bukkit.getScheduler().runTask(plugin, () -> {
+                            if (res.ok()) player.sendMessage("§a✔ " + res.message());
+                            else player.sendMessage("§c✖ " + res.message());
+                        }));
+            }
             case 22 -> openConfirmDelete(player, srv);
+            case 24 -> {
+                player.closeInventory();
+                player.sendMessage("§eRestarting Minecraft service on §b" + srv.name() + "§e...");
+                nodeyardClient.restartRemoteServiceAsync(srv.instanceId()).thenAccept(res ->
+                        Bukkit.getScheduler().runTask(plugin, () -> {
+                            if (res.ok()) player.sendMessage("§a✔ " + res.message());
+                            else player.sendMessage("§c✖ " + res.message());
+                        }));
+            }
             default -> { }
         }
+    }
+
+    private void handleRemotePluginsClick(Player player, int slot, String instanceId, ItemStack clicked,
+                                          boolean rightClick, boolean shiftClick) {
+        RemoteServerEntry srv = nodeyardClient.getCachedSnapshot().servers().stream()
+                .filter(s -> instanceId.equals(s.instanceId())).findFirst().orElse(null);
+        if (slot == 48) { openServerDetail(player, srv); return; }
+        if (slot == 49) { player.closeInventory(); return; }
+        if (srv == null) { openMainHub(player); return; }
+
+        switch (slot) {
+            case 1 -> {
+                if (rightClick) {
+                    openRemotePluginSearch(player, srv, "");
+                } else {
+                    promptInstanceTarget.put(player.getUniqueId(), srv.instanceId());
+                    chatPrompts.put(player.getUniqueId(), ChatPrompt.REMOTE_PLUGIN_SEARCH);
+                    player.closeInventory();
+                    player.sendMessage("§eType the Modrinth plugin name to search for §b" + srv.name() + " §e(or §ccancel§e):");
+                }
+            }
+            case 2 -> {
+                player.sendMessage("§eSyncing cluster plugins onto §b" + srv.name()
+                        + (rightClick ? " §e(+ restart)..." : "§e..."));
+                nodeyardClient.syncRemotePluginsAsync(srv.instanceId(), "", rightClick).thenAccept(res ->
+                        Bukkit.getScheduler().runTask(plugin, () -> {
+                            player.sendMessage((res.ok() ? "§a✔ " : "§c✖ ") + res.message());
+                            if (player.isOnline() && player.getOpenInventory().getTopInventory().getHolder() instanceof SetupHolder h
+                                    && "SERVER_PLUGINS".equals(h.view)) {
+                                openRemotePluginsMenu(player, srv);
+                            }
+                        }));
+            }
+            case 3 -> {
+                player.sendMessage("§eInstalling ViaVersion" + (srv.isVelocity() ? "" : " + ViaBackwards")
+                        + " onto §b" + srv.name() + "§e...");
+                nodeyardClient.installRemotePluginAsync(srv.instanceId(), "P1OZGk5p", false).thenAccept(res -> {
+                    if (!srv.isVelocity() && res.ok()) {
+                        nodeyardClient.installRemotePluginAsync(srv.instanceId(), "NpvuJQoq", false).thenAccept(res2 ->
+                                Bukkit.getScheduler().runTask(plugin, () -> {
+                                    player.sendMessage((res2.ok() ? "§a✔ " : "§c✖ ") + res2.message());
+                                    if (player.isOnline()) openRemotePluginsMenu(player, srv);
+                                }));
+                    } else {
+                        Bukkit.getScheduler().runTask(plugin, () -> {
+                            player.sendMessage((res.ok() ? "§a✔ " : "§c✖ ") + res.message());
+                            if (player.isOnline()) openRemotePluginsMenu(player, srv);
+                        });
+                    }
+                });
+            }
+            case 5 -> {
+                if (!srv.isVelocity()) {
+                    player.sendMessage("§eInstalling latest BadApple onto §b" + srv.name() + "§e...");
+                    nodeyardClient.installRemotePluginAsync(srv.instanceId(), "badapple", false).thenAccept(res ->
+                            Bukkit.getScheduler().runTask(plugin, () -> {
+                                player.sendMessage((res.ok() ? "§a✔ " : "§c✖ ") + res.message());
+                                if (player.isOnline()) openRemotePluginsMenu(player, srv);
+                            }));
+                }
+            }
+            case 6 -> {
+                player.sendMessage("§eInstalling Geyser + Floodgate onto §b" + srv.name() + "§e...");
+                nodeyardClient.installRemotePluginAsync(srv.instanceId(), "wKkoqHrH", false).thenAccept(res ->
+                        nodeyardClient.installRemotePluginAsync(srv.instanceId(), "bWrNNfkb", false).thenAccept(res2 ->
+                                Bukkit.getScheduler().runTask(plugin, () -> {
+                                    player.sendMessage((res.ok() ? "§a✔ Geyser ready. " : "§c✖ Geyser: " + res.message() + " ")
+                                            + (res2.ok() ? "Floodgate ready." : "Floodgate: " + res2.message()));
+                                    if (player.isOnline()) openRemotePluginsMenu(player, srv);
+                                })));
+            }
+            case 7 -> {
+                player.closeInventory();
+                player.sendMessage("§eRestarting Minecraft service on §b" + srv.name() + "§e...");
+                nodeyardClient.restartRemoteServiceAsync(srv.instanceId()).thenAccept(res ->
+                        Bukkit.getScheduler().runTask(plugin, () ->
+                                player.sendMessage((res.ok() ? "§a✔ " : "§c✖ ") + res.message())));
+            }
+            case 8 -> openRemotePluginsMenu(player, srv);
+            default -> {
+                if (clicked == null || !clicked.hasItemMeta()) return;
+                String file = clicked.getItemMeta().getPersistentDataContainer().get(pluginFileKey, PersistentDataType.STRING);
+                if (file == null || file.isBlank()) return;
+                if (shiftClick && rightClick) {
+                    player.sendMessage("§eDeleting §f" + file + " §efrom §b" + srv.name() + "§e...");
+                    nodeyardClient.deleteRemotePluginAsync(srv.instanceId(), file).thenAccept(res ->
+                            Bukkit.getScheduler().runTask(plugin, () -> {
+                                player.sendMessage((res.ok() ? "§a✔ " : "§c✖ ") + res.message());
+                                if (player.isOnline()) openRemotePluginsMenu(player, srv);
+                            }));
+                } else {
+                    boolean currentlyEnabled = !file.endsWith(".disabled");
+                    player.sendMessage("§e" + (currentlyEnabled ? "Disabling" : "Enabling") + " §f" + file + "§e...");
+                    nodeyardClient.toggleRemotePluginAsync(srv.instanceId(), file, !currentlyEnabled).thenAccept(res ->
+                            Bukkit.getScheduler().runTask(plugin, () -> {
+                                player.sendMessage((res.ok() ? "§a✔ " : "§c✖ ") + res.message());
+                                if (player.isOnline()) openRemotePluginsMenu(player, srv);
+                            }));
+                }
+            }
+        }
+    }
+
+    private void handleRemotePluginSearchClick(Player player, int slot, String instanceId, ItemStack clicked, boolean rightClick) {
+        RemoteServerEntry srv = nodeyardClient.getCachedSnapshot().servers().stream()
+                .filter(s -> instanceId.equals(s.instanceId())).findFirst().orElse(null);
+        if (slot == 48) { openRemotePluginsMenu(player, srv); return; }
+        if (slot == 49) { player.closeInventory(); return; }
+        if (srv == null) { openMainHub(player); return; }
+
+        if (slot == 2) {
+            promptInstanceTarget.put(player.getUniqueId(), srv.instanceId());
+            chatPrompts.put(player.getUniqueId(), ChatPrompt.REMOTE_PLUGIN_SEARCH);
+            player.closeInventory();
+            player.sendMessage("§eType the Modrinth plugin name to search for §b" + srv.name() + " §e(or §ccancel§e):");
+            return;
+        }
+        if (slot == 6) {
+            player.closeInventory();
+            player.sendMessage("§eSyncing cluster plugins onto §b" + srv.name() + "§e...");
+            nodeyardClient.syncRemotePluginsAsync(srv.instanceId(), "", false).thenAccept(res ->
+                    Bukkit.getScheduler().runTask(plugin, () ->
+                            player.sendMessage((res.ok() ? "§a✔ " : "§c✖ ") + res.message())));
+            return;
+        }
+        if (clicked == null || !clicked.hasItemMeta()) return;
+        String projectId = clicked.getItemMeta().getPersistentDataContainer().get(projectIdKey, PersistentDataType.STRING);
+        if (projectId == null || projectId.isBlank()) return;
+        player.closeInventory();
+        player.sendMessage("§eInstalling plugin §f" + projectId + " §eonto §b" + srv.name()
+                + (rightClick ? " §e(+ restart)..." : "§e..."));
+        nodeyardClient.installRemotePluginAsync(srv.instanceId(), projectId, rightClick).thenAccept(res ->
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    player.sendMessage((res.ok() ? "§a✔ " : "§c✖ ") + res.message());
+                    if (res.ok() && player.isOnline()) openRemotePluginsMenu(player, srv);
+                }));
     }
 
     private void handleConfirmDeleteClick(Player player, int slot, String instanceId) {
@@ -1013,6 +1391,11 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
                 chatPrompts.put(player.getUniqueId(), ChatPrompt.DEPLOY_SERVER_NAME);
                 player.closeInventory();
                 player.sendMessage("§eType the new instance name (2-32 lowercase letters/numbers/hyphens), or §ccancel§e:");
+            }
+            case 30 -> {
+                if (draft.profile == ServerProfile.VELOCITY) return;
+                draft.syncClusterPlugins = !draft.syncClusterPlugins;
+                openDeployBuilder(player);
             }
             case 31 -> {
                 if (draft.profile == ServerProfile.VELOCITY) return;
@@ -1151,7 +1534,8 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
                 targetProxyId,
                 alias,
                 deployingProxyToo,
-                newProxyName
+                newProxyName,
+                draft.profile != ServerProfile.VELOCITY && draft.syncClusterPlugins
         );
 
         deployInFlight.add(uuid);
@@ -1222,10 +1606,22 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
         event.setCancelled(true);
         String raw = event.getMessage().trim();
         if ("cancel".equalsIgnoreCase(raw)) {
+            String targetInst = promptInstanceTarget.remove(player.getUniqueId());
             Bukkit.getScheduler().runTask(plugin, () -> {
                 if (!player.isOnline()) return;
-                if (prompt == ChatPrompt.DEPLOY_SERVER_NAME) openDeployBuilder(player);
-                else openWizard(player);
+                if (prompt == ChatPrompt.DEPLOY_SERVER_NAME) {
+                    openDeployBuilder(player);
+                } else if (prompt == ChatPrompt.REMOTE_PLUGIN_SEARCH && targetInst != null) {
+                    RemoteServerEntry srv = nodeyardClient.getCachedSnapshot().servers().stream()
+                            .filter(s -> targetInst.equals(s.instanceId())).findFirst().orElse(null);
+                    openRemotePluginsMenu(player, srv);
+                } else if (prompt == ChatPrompt.REMOTE_COMMAND && targetInst != null) {
+                    RemoteServerEntry srv = nodeyardClient.getCachedSnapshot().servers().stream()
+                            .filter(s -> targetInst.equals(s.instanceId())).findFirst().orElse(null);
+                    openServerDetail(player, srv);
+                } else {
+                    openWizard(player);
+                }
             });
             return;
         }
@@ -1307,6 +1703,15 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
                             }
                         }));
             }
+            case REMOTE_PLUGIN_SEARCH -> {
+                String instId = promptInstanceTarget.remove(player.getUniqueId());
+                if (instId == null || instId.isBlank()) return;
+                RemoteServerEntry srv = nodeyardClient.getCachedSnapshot().servers().stream()
+                        .filter(s -> instId.equals(s.instanceId())).findFirst().orElse(null);
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (player.isOnline()) openRemotePluginSearch(player, srv, raw);
+                });
+            }
         }
     }
 
@@ -1315,6 +1720,9 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
         UUID uuid = event.getPlayer().getUniqueId();
         chatPrompts.remove(uuid);
         promptInstanceTarget.remove(uuid);
+        cachedRemotePlugins.remove(uuid);
+        cachedRemoteSearch.remove(uuid);
+        cachedSearchQuery.remove(uuid);
         deployInFlight.remove(uuid);
     }
 
@@ -1377,7 +1785,7 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
     }
 
     private enum ChatPrompt {
-        WIZARD_SERVER_NAME, WIZARD_POSTGRES, DEPLOY_SERVER_NAME, REMOTE_COMMAND
+        WIZARD_SERVER_NAME, WIZARD_POSTGRES, DEPLOY_SERVER_NAME, REMOTE_COMMAND, REMOTE_PLUGIN_SEARCH
     }
 
     private enum WizardProxyAction {
@@ -1414,6 +1822,7 @@ public final class SetupCommand implements CommandExecutor, TabCompleter, Listen
         boolean autoConnectVelocity;
         int selectedProxyIndex;
         boolean deployNewProxyWithServer;
+        boolean syncClusterPlugins = true;
         boolean customNameSet = false;
 
         DeployDraft(ServerProfile profile, ResourceTier tier, String name, boolean autoConnectVelocity,
