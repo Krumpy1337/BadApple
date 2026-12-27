@@ -71,6 +71,9 @@ public final class SetupModeManager implements CommandExecutor, Listener, TabCom
     private NpcStudioCommand npcStudio;
     private RegionProtectionManager regionManager;
     private com.krumpy1337.badapple.Local.Collectibles.CollectiblesManager collectiblesManager;
+    private com.krumpy1337.badapple.Local.Commands.StudioModeManager studioModeManager;
+    private com.krumpy1337.badapple.Local.Commands.ModModeManager modModeManager;
+    private com.krumpy1337.badapple.Local.Minigames.MinigameManager minigameManager;
 
     public SetupModeManager(BadApple plugin, GroupManager groupManager) {
         this.plugin = plugin;
@@ -94,13 +97,27 @@ public final class SetupModeManager implements CommandExecutor, Listener, TabCom
         this.regionManager = regionManager;
     }
 
+    public void setModePeers(com.krumpy1337.badapple.Local.Commands.StudioModeManager studioModeManager,
+                             com.krumpy1337.badapple.Local.Commands.ModModeManager modModeManager,
+                             com.krumpy1337.badapple.Local.Minigames.MinigameManager minigameManager) {
+        this.studioModeManager = studioModeManager;
+        this.modModeManager = modModeManager;
+        this.minigameManager = minigameManager;
+    }
+
     public static boolean isInSetup(Player player) {
         return player != null && ACTIVE_SETUP.containsKey(player.getUniqueId());
     }
 
+    public static boolean isInAnySpecialMode(Player player) {
+        return isInSetup(player)
+                || com.krumpy1337.badapple.Local.Commands.StudioModeManager.isInStudio(player)
+                || com.krumpy1337.badapple.Local.Commands.ModModeManager.isInModMode(player);
+    }
+
     public static boolean requireSetupMode(Player player, String actionLabel) {
-        if (isInSetup(player)) return true;
-        Component msg = Component.text("⚠ Enable /worldsetup mode first to " + actionLabel + ". ", NamedTextColor.RED)
+        if (isInSetup(player) || com.krumpy1337.badapple.Local.Commands.StudioModeManager.isInStudio(player)) return true;
+        Component msg = Component.text("⚠ Enable /worldsetup or /studio mode first to " + actionLabel + ". ", NamedTextColor.RED)
                 .append(Component.text("[Click to Enable /worldsetup]", NamedTextColor.AQUA, TextDecoration.BOLD)
                         .clickEvent(ClickEvent.runCommand("/worldsetup on"))
                         .hoverEvent(HoverEvent.showText(Component.text("Stash inventory & equip Builder Hotbar", NamedTextColor.GRAY))));
@@ -152,6 +169,16 @@ public final class SetupModeManager implements CommandExecutor, Listener, TabCom
 
     public void enterSetup(Player player) {
         if (isInSetup(player)) return;
+        if (minigameManager != null && minigameManager.isInMatch(player)) {
+            player.sendMessage("§cLeave your current minigame (/minigame leave) before entering /worldsetup.");
+            return;
+        }
+        if (com.krumpy1337.badapple.Local.Commands.StudioModeManager.isInStudio(player) && studioModeManager != null) {
+            studioModeManager.exitStudio(player);
+        }
+        if (com.krumpy1337.badapple.Local.Commands.ModModeManager.isInModMode(player) && modModeManager != null) {
+            modModeManager.exitModMode(player);
+        }
         if (collectiblesManager != null) {
             collectiblesManager.stripLobbyAppearance(player);
         }

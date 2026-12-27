@@ -78,6 +78,7 @@ public final class PlayerProfileMenu implements CommandExecutor, Listener, TabCo
         if (target.hasMetadata("NPC")) return;
 
         Player staff = event.getPlayer();
+        if (ModModeManager.isInModMode(staff) && ModModeManager.isHoldingModTool(staff)) return;
         if (!groupManager.isStaff(staff)) return;
 
         event.setCancelled(true);

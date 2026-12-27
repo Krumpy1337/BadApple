@@ -58,7 +58,8 @@ public final class GroupConfig {
             "badapple.invsee", "badapple.seen", "badapple.whois", "badapple.socialspy",
             "badapple.god", "badapple.god.other", "badapple.speed", "badapple.time", "badapple.weather",
             "badapple.tphere", "badapple.spawn.other",
-            "badapple.discord", "badapple.minigame.play", "badapple.minigame.admin"
+            "badapple.discord", "badapple.minigame.play", "badapple.minigame.admin",
+            "badapple.studio", "badapple.modmode", "badapple.freeze"
     );
 
     public static final Map<String, DefaultGroupSpec> DEFAULT_GROUPS;
@@ -126,6 +127,7 @@ public final class GroupConfig {
         // Builders Track
         g.put("JrBuilder", new DefaultGroupSpec("JrBuilder", "&8[&2Jr. Builder&8] &r", "Diamond", 55, List.of(
                 "badapple.maintenance.bypass", "badapple.gamemode", "badapple.fly", "badapple.tp", "badapple.speed",
+                "badapple.studio",
                 "minecraft.command.gamemode",
                 "worldedit.navigation.*", "worldedit.selection.*"
         ), diamondCos));
@@ -142,7 +144,7 @@ public final class GroupConfig {
         // Moderation Team Track
         g.put("Trainee", new DefaultGroupSpec("Trainee", "&8[&eTrainee&8] &r", "Diamond", 35, List.of(
                 "badapple.staffchat", "badapple.2fa", "badapple.maintenance.bypass", "badapple.tickets",
-                "badapple.seen", "minecraft.command.kick"
+                "badapple.seen", "badapple.modmode", "badapple.freeze", "minecraft.command.kick"
         ), diamondCos));
         g.put("Support", new DefaultGroupSpec("Support", "&8[&9Support&8] &r", "Trainee", 30, List.of(
                 "badapple.tp", "badapple.whois", "badapple.invsee",
@@ -180,7 +182,7 @@ public final class GroupConfig {
                 "badapple.speed", "badapple.time", "badapple.weather",
                 "badapple.heal.other", "badapple.feed.other", "badapple.enderchest.other",
                 "badapple.kit.*", "badapple.kit.other", "badapple.createkit", "badapple.delkit",
-                "badapple.discord", "badapple.minigame.admin",
+                "badapple.discord", "badapple.minigame.admin", "badapple.studio",
                 "viaversion.admin", "geyser.command.*", "spark"
         ), staffCos));
 
@@ -188,6 +190,7 @@ public final class GroupConfig {
         g.put("JrDev", new DefaultGroupSpec("JrDev", "&8[&dJr. Dev&8] &r", "Diamond", 8, List.of(
                 "badapple.staffchat", "badapple.2fa", "badapple.maintenance.bypass", "badapple.testing",
                 "badapple.gamemode", "badapple.fly", "badapple.tp",
+                "badapple.modmode", "badapple.freeze",
                 "bukkit.command.tps", "paper.command.mspt", "bukkit.command.plugins", "bukkit.command.version", "spark"
         ), staffCos));
         g.put("Developer", new DefaultGroupSpec("Developer", "&7[&d&lDEV&r&7] &r", "JrDev", 5, List.of(

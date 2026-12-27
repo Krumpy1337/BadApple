@@ -2,7 +2,7 @@
   <img src="assets/banner.png" alt="BadApple Banner" width="100%" />
 </p>
 
-# BadApple v2.4.0
+# BadApple v2.5.0
 
 [![Java 25](https://img.shields.io/badge/Java-25-orange.svg)](https://adoptium.net/)
 [![Paper 26.4.1](https://img.shields.io/badge/Paper-26.4.1-blue.svg)](https://papermc.io/)

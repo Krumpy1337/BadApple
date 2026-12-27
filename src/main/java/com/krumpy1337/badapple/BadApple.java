@@ -55,6 +55,8 @@ import com.krumpy1337.badapple.Local.Management.BadAppleUpdater;
 import com.krumpy1337.badapple.Local.Management.NodeyardWebhookClient;
 import com.krumpy1337.badapple.Local.Management.ProtocolPluginManager;
 import com.krumpy1337.badapple.Local.Commands.DiscordCommand;
+import com.krumpy1337.badapple.Local.Commands.ModModeManager;
+import com.krumpy1337.badapple.Local.Commands.StudioModeManager;
 import com.krumpy1337.badapple.Local.Management.DiscordBridge;
 import com.krumpy1337.badapple.Local.Minigames.MinigameManager;
 import com.krumpy1337.badapple.Local.Minigames.MinigameStudioCommand;
@@ -101,6 +103,8 @@ public final class BadApple extends JavaPlugin {
     private HomeWarpManager homeWarpManager;
     private DiscordBridge discordBridge;
     private MinigameManager minigameManager;
+    private StudioModeManager studioModeManager;
+    private ModModeManager modModeManager;
     private SetupModeManager setupModeManager;
     private NpcManager npcManager;
     private ServerBioCommand serverBioCommand;
@@ -350,6 +354,11 @@ public final class BadApple extends JavaPlugin {
         DiscordCommand discordCommand = new DiscordCommand(this, discordBridge);
         minigameManager = new MinigameManager(this, groupManager, kitManager);
         MinigameStudioCommand minigameCommand = new MinigameStudioCommand(this, minigameManager, kitManager);
+        studioModeManager = new StudioModeManager(this, groupManager);
+        modModeManager = new ModModeManager(this, groupManager);
+        setupModeManager.setModePeers(studioModeManager, modModeManager, minigameManager);
+        modModeManager.setHooks(setupModeManager, studioModeManager, playerJoinListener, collectiblesManager,
+                minigameManager, playerProfileMenu, punishMenuCommand, reportTicketManager, tpCommand);
         StaffTwoFactorManager twoFactorManager = new StaffTwoFactorManager(this, sqlStorage, groupManager);
         TestingCommand testingCommand = new TestingCommand(groupManager);
 
@@ -510,11 +519,18 @@ public final class BadApple extends JavaPlugin {
         registerCommand("discord", discordCommand);
         registerCommand("minigame", minigameCommand);
         registerCommand("play", minigameCommand);
+        registerCommand("studio", studioModeManager);
+        registerCommand("mod", modModeManager);
+        registerCommand("freeze", modModeManager);
         registerCommand("chatmenu", chatMenuCommand);
         SetupCommand setupCommand = new SetupCommand(this, groupManager, sqlStorage, nodeyardClient, playerJoinListener);
         PendingInputRegistry.register(setupCommand::hasPendingInput);
         playerJoinListener.setSetupCommand(setupCommand);
         adminPortalCommand.setSetupCommand(setupCommand);
+        studioModeManager.setStudios(setupModeManager, modModeManager, playerJoinListener, collectiblesManager,
+                npcStudioCommand, minigameManager, minigameCommand, kitManager, regionManager,
+                hudStudioCommand, chatMenuCommand, tablistMenuCommand, serverBioCommand,
+                chunkMenuCommand, setupCommand, adminPortalCommand);
         registerCommand("worldsetup", setupModeManager);
         registerCommand("setup", setupCommand);
         registerCommand("npc", npcStudioCommand);
@@ -597,9 +613,12 @@ public final class BadApple extends JavaPlugin {
         pm.registerEvents(auctionHouseManager, this);
         pm.registerEvents(minigameManager, this);
         pm.registerEvents(minigameCommand, this);
+        pm.registerEvents(studioModeManager, this);
+        pm.registerEvents(modModeManager, this);
         pm.registerEvents(new MenuNavigation(), this);
         serverApi.setExtendedManagers(reportTicketManager, auctionHouseManager, hudStudioCommand, serverBioCommand, discordBridge);
         minigameManager.start();
+        modModeManager.start();
         discordBridge.sendLifecycle(true, ChatListener.resolveServerLabel(this),
                 getConfig().getString("server.mode", "smp"));
         tablistMenuCommand.startRefreshTask();
@@ -650,6 +669,8 @@ public final class BadApple extends JavaPlugin {
         if (npcManager != null) npcManager.shutdown();
         if (chunkPreGenerationManager != null) chunkPreGenerationManager.shutdown();
         if (minigameManager != null) minigameManager.shutdown();
+        if (studioModeManager != null) studioModeManager.shutdownAll();
+        if (modModeManager != null) modModeManager.shutdownAll();
         if (discordBridge != null) {
             discordBridge.sendLifecycle(false, ChatListener.resolveServerLabel(this),
                     getConfig().getString("server.mode", "smp"));

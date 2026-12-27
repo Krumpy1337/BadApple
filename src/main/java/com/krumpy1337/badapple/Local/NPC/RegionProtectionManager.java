@@ -182,6 +182,7 @@ public final class RegionProtectionManager implements CommandExecutor, Listener,
 
     private boolean canBypass(Player player) {
         return player != null && (SetupModeManager.isInSetup(player)
+                || com.krumpy1337.badapple.Local.Commands.StudioModeManager.isInStudio(player)
                 || VanillaOpManager.isEffectiveOp(player)
                 || player.hasPermission("badapple.bypass"));
     }

@@ -136,7 +136,7 @@ public final class CollectiblesManager implements CommandExecutor, Listener, Tab
         java.awt.Color awt = java.awt.Color.getHSBColor(chromaHue, 0.9f, 1.0f);
         Color c = Color.fromRGB(awt.getRed(), awt.getGreen(), awt.getBlue());
         for (Player p : Bukkit.getOnlinePlayers()) {
-            if (SetupModeManager.isInSetup(p)) continue;
+            if (SetupModeManager.isInAnySpecialMode(p)) continue;
             if (!"chroma_prism".equalsIgnoreCase(groupManager.getEquippedOutfit(p))) continue;
             applyOutfitColor(p, c);
         }
@@ -164,7 +164,7 @@ public final class CollectiblesManager implements CommandExecutor, Listener, Tab
 
     public void refreshLobbyLoadout(Player player) {
         if (player == null || !player.isOnline()) return;
-        if (!petManager.isLobbyMode() || SetupModeManager.isInSetup(player)) {
+        if (!petManager.isLobbyMode() || SetupModeManager.isInAnySpecialMode(player)) {
             stripLobbyAppearance(player);
             return;
         }

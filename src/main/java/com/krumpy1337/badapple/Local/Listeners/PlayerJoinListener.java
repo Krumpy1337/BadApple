@@ -231,7 +231,7 @@ public class PlayerJoinListener implements Listener {
 
     public void applyServerMode(Player player) {
         if (player == null || !player.isOnline()) return;
-        if (SetupModeManager.isInSetup(player)) return;
+        if (SetupModeManager.isInAnySpecialMode(player)) return;
         BadApple plugin = BadApple.getPlugin(BadApple.class);
         String mode = plugin.getConfig().getString("server.mode", "smp").trim().toLowerCase(Locale.ROOT);
 

@@ -2,6 +2,15 @@
 
 All notable changes to **BadApple** are documented in this file.
 
+## [2.5.0] - 2026-12-27
+
+### Added
+- **`/studio` Server Builder Hotbar Mode (`StudioModeManager`):**
+  - Stashes your real inventory safely to `studio-stash/<uuid>.yml`, switches to Creative + Flight, and equips a 9-slot Server Studio Hotbar: **Server Studio Hub** (all 12 studios), **NPC/Shop/Quest Studio** (Shift+Right to swap to `/worldsetup` wands), **Minigame Arena Studio**, **Region & Spawn Wand**, **Visual Kit Studio**, **HUD/Tablist/Chat**, **World & Spawn Controls**, **Fleet/MOTD/Admin Portal**, and **Exit**.
+- **`/mod` Moderation Vanish Hotbar Mode & `/freeze` (`ModModeManager`, `VanishManager`):**
+  - Stashes your real inventory safely to `mod-stash/<uuid>.yml`, enables hotbar-compatible **Mod Vanish** (Adventure + Flight + non-collidable, visible to fellow staff), protects moderators from damage/hunger/pickups/mob-targeting, and equips a 9-slot Moderation Hotbar: **Random Player Patrol**, **Inspect Profile**, **InvSee / EnderChest**, **Freeze / Unfreeze**, **Punish**, **Staff Tickets**, **Toggle Mod Vanish**, **Staff Chat / SocialSpy**, and **Exit**.
+  - Added `/freeze <player>` with movement/command/interaction containment and automatic staff + Discord alerts if a frozen player logs out.
+
 ## [2.4.0] - 2026-12-27
 
 ### Added

@@ -449,3 +449,14 @@ commands:
   play:
     description: Browse and join BadApple minigame arenas
     usage: /play [arena]
+  studio:
+    description: Toggle Server Builder Studio hotbar mode
+    aliases: [studiomode, buildmode]
+    usage: /studio [on|off|hub]
+  mod:
+    description: Toggle vanished Moderation hotbar mode
+    aliases: [modmode, staffmode]
+    usage: /mod [on|off]
+  freeze:
+    description: Freeze or unfreeze a player for moderation
+    usage: /freeze <player>

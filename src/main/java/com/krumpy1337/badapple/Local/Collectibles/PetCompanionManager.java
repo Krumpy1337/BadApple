@@ -117,7 +117,7 @@ public final class PetCompanionManager implements Listener {
 
     public void syncPlayerPet(Player player) {
         if (player == null || !player.isOnline()) return;
-        if (!isLobbyMode() || VanishManager.isVanished(player) || SetupModeManager.isInSetup(player)) {
+        if (!isLobbyMode() || VanishManager.isVanished(player) || SetupModeManager.isInAnySpecialMode(player)) {
             despawn(player.getUniqueId());
             return;
         }
@@ -132,7 +132,7 @@ public final class PetCompanionManager implements Listener {
 
     public void spawnOrUpdate(Player player, PetType type) {
         if (player == null || !player.isOnline() || type == null) return;
-        if (!isLobbyMode() || VanishManager.isVanished(player) || SetupModeManager.isInSetup(player)) return;
+        if (!isLobbyMode() || VanishManager.isVanished(player) || SetupModeManager.isInAnySpecialMode(player)) return;
 
         despawn(player.getUniqueId());
         Location spawnLoc = computeFollowSpot(player);
@@ -235,7 +235,7 @@ public final class PetCompanionManager implements Listener {
             Entity ent = entId == null ? null : Bukkit.getEntity(entId);
 
             if (!lobby || owner == null || !owner.isOnline()
-                    || VanishManager.isVanished(owner) || SetupModeManager.isInSetup(owner)) {
+                    || VanishManager.isVanished(owner) || SetupModeManager.isInAnySpecialMode(owner)) {
                 despawn(ownerId);
                 continue;
             }
