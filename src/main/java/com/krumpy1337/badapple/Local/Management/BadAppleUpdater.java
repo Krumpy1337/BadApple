@@ -74,7 +74,7 @@ public final class BadAppleUpdater {
         });
     }
 
-    static UpdateInfo pickBestUpdate(String current, UpdateInfo mr, UpdateInfo gh) {
+    public static UpdateInfo pickBestUpdate(String current, UpdateInfo mr, UpdateInfo gh) {
         UpdateInfo best = null;
         if (mr != null && !mr.downloadUrl().isBlank()) {
             best = mr;

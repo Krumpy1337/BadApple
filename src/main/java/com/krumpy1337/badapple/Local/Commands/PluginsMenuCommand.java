@@ -253,7 +253,21 @@ public final class PluginsMenuCommand implements CommandExecutor, Listener, TabC
 
                 Bukkit.getScheduler().runTask(plugin, () -> {
                     if (!player.isOnline()) return;
-                    openModrinthBrowser(player, cleanQuery, targetPage, totalHits, hits);
+                    if (targetPage == 0 && !cleanQuery.isEmpty()) {
+                        String qNorm = cleanQuery.toLowerCase(Locale.ROOT).replace(" ", "");
+                        if (qNorm.length() >= 3
+                                && ("badapple".contains(qNorm) || qNorm.contains("badapple"))
+                                && hits.stream().noneMatch(h -> "badapple-krumpy1337".equalsIgnoreCase(h.slug()))) {
+                            hits.add(0, new ModrinthHit(
+                                    "badapple-krumpy1337",
+                                    "BadApple",
+                                    "Krumpy1337",
+                                    "All-in-one permissions, moderation, cosmetics, studio & fleet management plugin.",
+                                    0L
+                            ));
+                        }
+                    }
+                    openModrinthBrowser(player, cleanQuery, targetPage, Math.max(totalHits, hits.size()), hits);
                 });
             } catch (Exception e) {
                 Bukkit.getScheduler().runTask(plugin, () -> {
@@ -334,8 +348,13 @@ public final class PluginsMenuCommand implements CommandExecutor, Listener, TabC
                             : "§eEdit " + target.getName() + "/config.yml in-game.")));
         }
 
-        inv.setItem(11, GuiItemFactory.createItem(Material.ENDER_PEARL, "§dUpdate from Modrinth",
-                List.of("§7Search Modrinth for the latest", "§7Paper/Spigot build of " + target.getName() + ".")));
+        if (isBadApple) {
+            inv.setItem(11, GuiItemFactory.createItem(Material.RECOVERY_COMPASS, "§bServer Fleet & /setup",
+                    List.of("§7Open Nodeyard Fleet Manager,", "§7plugin sync & server setup.")));
+        } else {
+            inv.setItem(11, GuiItemFactory.createItem(Material.ENDER_PEARL, "§dUpdate from Modrinth",
+                    List.of("§7Search Modrinth for the latest", "§7Paper/Spigot build of " + target.getName() + ".")));
+        }
 
         inv.setItem(13, GuiItemFactory.createItem(Material.CLOCK, "§eReload Config",
                 Collections.singletonList("§eReload " + target.getName() + "'s configuration.")));
@@ -504,7 +523,14 @@ public final class PluginsMenuCommand implements CommandExecutor, Listener, TabC
                             openConfigEditor(player, target, 0);
                         }
                     }
-                    case 11 -> updateFromModrinth(player, target);
+                    case 11 -> {
+                        if ("BadApple".equalsIgnoreCase(target.getName())) {
+                            player.closeInventory();
+                            player.performCommand("setup");
+                        } else {
+                            updateFromModrinth(player, target);
+                        }
+                    }
                     case 13 -> {
                         target.reloadConfig();
                         if ("BadApple".equalsIgnoreCase(target.getName())) {
@@ -671,6 +697,13 @@ public final class PluginsMenuCommand implements CommandExecutor, Listener, TabC
     }
 
     private void installFromModrinth(Player player, String slug, String displayName) {
+        if (slug != null && ("badapple-krumpy1337".equalsIgnoreCase(slug)
+                || "wbjuxeva".equalsIgnoreCase(slug)
+                || "badapple".equalsIgnoreCase(slug)) && updater != null) {
+            player.sendMessage("§b[Updater] §7Checking Modrinth & GitHub Releases for §fBadApple§7...");
+            updater.stageUpdateAsync(player);
+            return;
+        }
         player.sendMessage("§b[Modrinth] §7Finding compatible build for §f" + displayName + "§7...");
         String mcVer = Bukkit.getMinecraftVersion();
         String[] parts = mcVer.split("\\.");
@@ -759,6 +792,11 @@ public final class PluginsMenuCommand implements CommandExecutor, Listener, TabC
 
     private void updateFromModrinth(Player player, Plugin target) {
         String name = target.getName();
+        if ("BadApple".equalsIgnoreCase(name) && updater != null) {
+            player.sendMessage("§b[Updater] §7Checking Modrinth & GitHub Releases for §fBadApple§7...");
+            updater.stageUpdateAsync(player);
+            return;
+        }
         player.sendMessage("§b[Modrinth] §7Searching for §f" + name + "§7...");
 
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {

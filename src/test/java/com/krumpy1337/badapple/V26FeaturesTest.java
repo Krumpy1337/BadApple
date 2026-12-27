@@ -31,6 +31,15 @@ class V26FeaturesTest {
         assertEquals(0, BadAppleUpdater.compareVersions("2.6.0", "2.6.0"));
         assertTrue(BadAppleUpdater.compareVersions("2.5.0", "2.6.0") < 0);
 
+        BadAppleUpdater.UpdateInfo ghOnly = BadAppleUpdater.pickBestUpdate(
+                "2.7.0",
+                null,
+                new BadAppleUpdater.UpdateInfo("2.7.0", "2.7.1", true, "https://github.com/Krumpy1337/BadApple/releases/download/v2.7.1/BadApple-2.7.1.jar", "GitHub", "")
+        );
+        assertTrue(ghOnly.updateAvailable());
+        assertEquals("GitHub", ghOnly.source());
+        assertEquals("2.7.1", ghOnly.latestVersion());
+
         assertEquals(900_000L, BlockAuditManager.parseDurationMs("15m"));
         assertEquals(7_200_000L, BlockAuditManager.parseDurationMs("2h"));
         assertEquals(86_400_000L, BlockAuditManager.parseDurationMs("1d"));
